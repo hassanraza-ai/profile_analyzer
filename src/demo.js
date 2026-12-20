@@ -100,7 +100,7 @@ function demo(name, handle, platform, avatar, seed) {
           : platform === "X"
             ? title + " — here’s what stood out."
             : title + " ✨ #tech #creators",
-        image: "/demo/" + image + ".webp",
+        image: "./demo/" + image + ".webp",
       });
     }
   }
@@ -110,7 +110,7 @@ function demo(name, handle, platform, avatar, seed) {
     platform,
     metric,
     posts,
-    avatar: "/demo/" + avatar,
+    avatar: "./demo/" + avatar,
     source: "Sample",
   };
 }

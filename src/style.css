@@ -1076,3 +1076,52 @@ dialog::backdrop,
 .connect .field {
   width: 100%;
 }
+.link.inline {
+  display: inline-flex;
+}
+.totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 44px;
+  margin-block: 15px;
+}
+.totals strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 18px;
+}
+.snapshot p {
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+.snapshot .bio {
+  color: #354258;
+  max-width: 90ch;
+}
+.ranked button {
+  grid-template-columns: 44% 1fr auto;
+}
+.badge.Public {
+  background: #e5f7f0;
+  color: #00745a;
+}
+.linkedin {
+  display: inline-grid;
+  place-items: center;
+  background: #0a66c2;
+  color: white;
+  font-weight: 750;
+  border-radius: 3px;
+  font-size: 13px;
+  width: 17px;
+  height: 17px;
+}
+privacy-settings {
+  margin: 8px 13px;
+  color: #596977;
+}
+.notice.busy {
+  background: #e6f7f1;
+  color: #16634c;
+  border-color: #c2e7dc;
+}

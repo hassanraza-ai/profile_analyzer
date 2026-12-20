@@ -1,4 +1,5 @@
 import express from "express";
+import { publicReport } from "./src/public.js";
 import { analyze, configured } from "./providers.js";
 import { sources, profile } from "./src/profiles.js";
 
@@ -26,9 +27,18 @@ app.post("/api/analyze", async (req, res) => {
   pending++;
   requests.push(Date.now());
   try {
+    const target = profile(input.trim());
+    if (
+      !req.body.credentials &&
+      (!configured(target.platform, process.env) || target.kind === "in")
+    ) {
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
+      return res.json(await publicReport(target, controller.signal));
+    }
     let env = process.env;
     if (req.body.credentials) {
-      const { platform } = profile(input.trim());
+      const { platform } = target;
       const fields = sources[platform][0].split(" ").filter(Boolean);
       const provided = req.body.credentials;
       if (
@@ -44,24 +54,20 @@ app.post("/api/analyze", async (req, res) => {
     }
     res.json(await analyze(input.trim(), env));
   } catch (error) {
-    res
-      .status(422)
-      .json({
-        error:
-          error.constructor === Error
-            ? error.message
-            : "Unexpected platform response. Check your link or use CSV.",
-      });
+    res.status(422).json({
+      error:
+        error.constructor === Error
+          ? error.message
+          : "Unexpected platform response. Check your link or use CSV.",
+    });
   } finally {
     pending--;
   }
 });
 app.use((err, req, res, next) =>
-  res
-    .status(400)
-    .json({
-      error: "Invalid request. Check the size and format of your input.",
-    }),
+  res.status(400).json({
+    error: "Invalid request. Check the size and format of your input.",
+  }),
 );
 app.use(express.static("dist"));
 app.listen(

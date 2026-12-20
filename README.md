@@ -1,8 +1,32 @@
 # Profile Analyzer
 
+**[Open the live GitHub Pages app](https://hassanraza-ai.github.io/profile_analyzer/)**
+
 Explore how titles, captions and publishing patterns relate to the performance of a single social account. Paste a profile URL, import a CSV, or try a fictional sample profile. [Read the build prompt](BRIEF.md).
 
 ![Profile Analyzer showing a fictional YouTube report](docs/overview.png)
+
+## Paste a link
+
+Enter a public profile URL and select **Analyze**. Try `https://x.com/NASA`, `https://www.linkedin.com/in/satyanadella/` or `https://www.linkedin.com/company/openai/`. No API keys, login or file uploads are needed for public lookups. CSV imports are optional.
+
+The static app normalizes recognized links, removes tracking parameters and queries public data services directly from the browser. It only measures what these services return. Results can be cached, incomplete, blocked or rate limited. A profile being visible while signed in does not imply that its feed is available publicly. The app never fills missing counts with demo values. When only metadata is available, it returns a summary. Captions without outcomes support frequency analysis only.
+
+| Public source | Data the app can use |
+| --- | --- |
+| X / Twitter | Public post text, views, likes and replies. Visible posts may be pinned or selected for popularity. Publication times can be derived from X snowflake IDs. |
+| LinkedIn | Personal articles and posts or organization updates attributed to the requested account. Reactions are the outcome. There are no public impression estimates. |
+| YouTube | Visible video titles with rounded view counts. Relative publication ages are excluded from exact dates. |
+| Instagram | Account totals and visible grid captions when available. |
+| Facebook | Public Page metadata and summary counts only. |
+| TikTok | Public account totals and any video metrics present in the profile snapshot. |
+| Bluesky | Public feed using likes. Replies and reposts are filtered out. |
+
+### Privacy and traffic measurement
+
+Public lookups share the normalized profile address or handle with [Jina Reader](https://jina.ai/reader/), [FxTwitter](https://github.com/FixTweet/FxTwitter) for X account metadata, [Microlink](https://microlink.io/) for fallback X and LinkedIn metadata, or the Bluesky public API. These providers see network information such as IP addresses and may cache content. The app does not forward sign-in cookies. Treat results as exploratory and respect each platform's terms.
+
+On the production GitHub Pages path, the existing Google Analytics property runs in a separate frame reporting the canonical page. Microsoft Clarity starts with masked content and stops before input, imports or lookups. No profile URLs, post text or report values are included in custom analytics events. Use **Privacy & analytics** in the sidebar to manage your shared preference across the owner's GitHub Pages sites. Global Privacy Control and Do Not Track disable both tools. Neither tool runs on local builds.
 
 ## Run locally
 
@@ -15,13 +39,17 @@ npm run build
 npm start
 ```
 
-Visit [localhost on port 3000](http://localhost:3000). Run `npm run dev` to rebuild and start in one step. Rebuild after editing the client. The Node server provides the API and static bundle, so a static-only hosting service cannot run all features.
+Visit [localhost on port 3000](http://localhost:3000). Run `npm run dev` to rebuild and start in one step. Rebuild after editing the client. The optional Node server serves the app and supports provider-specific credentials for private installations.
 
 **Try a live report** by entering `https://bsky.app/profile/bsky.app` and selecting **Analyze**. Select **Word analysis** to search for a word or adjacent two-word phrase. Select a row for group medians, within-month comparisons and matching posts. Select **Content** for search, ranking, post details and quartiles. **Posting patterns** compares weekdays, four-hour UTC windows and text length. **Export** downloads CSV files for the period. Refreshing clears all reports.
 
-## Connecting accounts
+## Deploying GitHub Pages
 
-A link identifies an account. Each service controls access to its metrics. If no key is configured, an eligible profile link prompts for one-time credentials over HTTPS or localhost. The app sends them to its own server for that request only. Alternatively, copy `.env.example` to `.env`, populate only the services you use, and restart. Never commit the file. Open **Data sources** to check configuration. Configuration presence does not verify access or quota.
+Run `npm run pages`. Publish **only the contents** of `dist-pages/` to the root of the `gh-pages` branch, including `.nojekyll`. GitHub Pages is configured to serve that branch. A push to main alone does not republish the app. The production build targets /profile_analyzer/ and does not use a Node server or request visitor credentials.
+
+## Optional private server integrations
+
+For deeper access in a local installation, copy `.env.example` to `.env`, configure only the services you use, and restart. Never commit secrets. If a provider is configured the local app can use it before falling back to public data. LinkedIn personal profiles always use the public lookup. The table describes the optional APIs.
 
 | Platform and URL pattern | Access and setup | Scope of one lookup |
 | --- | --- | --- |
@@ -29,13 +57,13 @@ A link identifies an account. Each service controls access to its metrics. If no
 | [X](https://docs.x.com/x-api/posts/user-posts-timeline-by-user-id) · x.com/handle or twitter.com/handle | X_BEARER_TOKEN with access and credits for user lookup and post timelines. [X API usage may cost money](https://docs.x.com/x-api/getting-started/pricing). | Up to 100 posts excluding replies and reposts. Uses impressions when provided. |
 | [Instagram](https://developers.facebook.com/docs/instagram-platform/) · instagram.com/handle | INSTAGRAM_TOKEN for an authorized professional account using Instagram Login with basic and insights access. | Up to 25 media items, captions and views. |
 | [Facebook](https://developers.facebook.com/docs/graph-api/reference/insights/) · facebook.com/page | FACEBOOK_PAGE_TOKEN for the matching Page with Page engagement and insights access. | Up to 25 Page posts, messages and post_media_view. |
-| [LinkedIn](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/organizations/share-statistics) · linkedin.com/company/slug | LINKEDIN_TOKEN with organization social and reporting access, supported LINKEDIN_VERSION (YYYYMM), numeric LINKEDIN_ORG_ID and corresponding LINKEDIN_SLUG. Verify that mapping yourself. | Up to 30 organization posts with share or UGC impressions. Personal accounts require CSV. |
+| [LinkedIn](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/organizations/share-statistics) · linkedin.com/company/slug | LINKEDIN_TOKEN with organization social and reporting access, supported LINKEDIN_VERSION (YYYYMM), numeric LINKEDIN_ORG_ID and corresponding LINKEDIN_SLUG. Verify that mapping yourself. | Up to 30 organization posts with share or UGC impressions. Personal accounts use public snapshots. |
 | [TikTok](https://developers.tiktok.com/doc/display-api-get-started) · tiktok.com/@handle | TIKTOK_TOKEN for the authorized creator with user.info.basic, user.info.profile and video.list. | Up to 20 public videos with views. |
 | [Bluesky](https://docs.bsky.app/docs/api/app-bsky-feed-get-author-feed) · bsky.app/profile/handle | Public API, no key. | First 100 feed entries at most, excluding reposts and replies. Uses likes, since the feed lacks views. |
 
 Meta API version defaults to v24.0. Set META_VERSION for a different supported version on the server. Tokens must be obtained and renewed through each provider. There is no OAuth enrollment or refresh service. An inaccessible profile, missing primary metric or failed request never produces a simulated report. Some posts can be omitted by the provider or lack statistics. A snapshot is the returned sample, not a guarantee of complete account history.
 
-**Private use.** This is a single-user tool without its own sign-in. By default npm start binds to loopback. Use only on a trusted private machine or behind authenticated HTTPS. Anyone with access to the server may use its configured quota and see data for its authorized profiles. The server applies a global guard of 20 requests per minute, four simultaneous requests and a 35-second upstream deadline per lookup. Avoid logging request bodies. npm run preview binds to all interfaces for an access-controlled preview.
+**Private server only.** The optional backend has no sign-in. By default npm start binds to loopback. Use only on a trusted private machine or behind authenticated HTTPS. Anyone with access to the server may use its configured quota and see data for its authorized profiles. The server applies a global guard of 20 requests per minute, four simultaneous requests and a 35-second upstream deadline per lookup. Avoid logging request bodies. npm run preview binds to all interfaces for an access-controlled preview.
 
 ## CSV input
 
@@ -64,6 +92,6 @@ a2,"Three cameras, one test",2026-01-11T09:00:00Z,950,34,3
 
 ## Verification
 
-`npm test` covers URL validation, imports, missing metrics, dates, group comparisons, inference and adapter fixtures for all seven services. The Welch reference values were checked against SciPy. The initial build was exercised in Chromium on desktop and mobile widths, with one live Bluesky profile. Credentialed endpoints were tested with simulated responses only. Provider permissions, API versions and field availability must be checked with real credentials before relying on those results.
+`npm test` covers URL validation, imports, missing metrics, dates, group comparisons, inference and adapter fixtures for all seven services. The Welch reference values were checked against SciPy. The published static build was checked in Chromium with live X, LinkedIn, Bluesky and YouTube profiles and mobile privacy controls. The Google Analytics and Clarity scripts and outgoing requests were checked with test collection intercepted. No analytics dashboard was accessed. Credentialed endpoints were tested with simulated responses only. Provider permissions, API versions and field availability must be checked with real credentials before relying on those results.
 
 Sample profiles use generated metrics and [Unsplash images](ASSETS.txt). Names and metrics are fictional and do not describe the people pictured.

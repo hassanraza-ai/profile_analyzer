@@ -27,6 +27,8 @@ import {
 import { sources, profile } from "./profiles.js";
 import { range, day, dated, associations, summarize, tokens } from "./stats.js";
 import { download, parseCSV } from "./csv.js";
+import { Snapshot, Frequency, Distribution } from "./summary.jsx";
+import { publicSources, publicReport } from "./public.js";
 import { demos } from "./demo.js";
 import { date, fmt, Kpis, Trend, Select } from "./charts.jsx";
 import {
@@ -41,6 +43,12 @@ import {
 } from "./reports.jsx";
 
 function Brand({ name }) {
+  if (name === "LinkedIn")
+    return (
+      <span className="linkedin" aria-label="LinkedIn">
+        in
+      </span>
+    );
   if (name === "YouTube")
     return (
       <svg viewBox="0 0 22 16" width="19" aria-label={name}>
@@ -100,7 +108,7 @@ function Sidebar({
       />
       <aside className={menu ? "visible" : ""}>
         <button className="logo" onClick={() => go("Overview")}>
-          <img src="/mark.svg" width="33" height="33" alt="" />
+          <img src="./mark.svg" width="33" height="33" alt="" />
           Profile Analyzer
         </button>
         <nav>
@@ -108,6 +116,7 @@ function Sidebar({
           {nav.map(([name, Icon]) => (
             <button
               key={name}
+              disabled={!active.posts.length && name !== "Overview"}
               className={"navitem " + (page === name ? "current" : "")}
               onClick={() => go(name)}
             >
@@ -145,6 +154,7 @@ function Sidebar({
             <BookOpen />
             Methodology
           </button>
+          <privacy-settings />{" "}
         </nav>
       </aside>
     </>
@@ -246,6 +256,14 @@ function Import({ link, done }) {
           }}
         />
       </label>
+      {pending && (
+        <div role="status" className="notice busy">
+          <span>Reading public data… This can take up to 40 seconds.</span>
+          <button className="link" onClick={cancel}>
+            Cancel
+          </button>
+        </div>
+      )}
       {error && (
         <p className="negative" role="alert">
           {error}
@@ -333,66 +351,11 @@ function Method() {
     </>
   );
 }
-function Connect({ platform, analyze, show }) {
-  const labels = {
-    YOUTUBE_API_KEY: "YouTube Data API v3 key",
-    X_BEARER_TOKEN: "X API bearer token",
-    INSTAGRAM_TOKEN: "Instagram user access token",
-    FACEBOOK_PAGE_TOKEN: "Facebook Page access token",
-    LINKEDIN_TOKEN: "LinkedIn access token",
-    LINKEDIN_VERSION: "API version (YYYYMM)",
-    LINKEDIN_ORG_ID: "Organization ID",
-    LINKEDIN_SLUG: "Company URL slug",
-    TIKTOK_TOKEN: "TikTok access token",
-  };
-  return (
-    <>
-      <h2>Connect {platform}</h2>
-      <p>{sources[platform][1]}</p>
-      {window.isSecureContext ? (
-        <>
-          <p>
-            Enter API credentials for this lookup only. The app sends them to
-            this server to request your data and does not save them. Only use a
-            server you trust.
-          </p>
-          <form
-            className="connect"
-            autoComplete="off"
-            onSubmit={(e) => {
-              e.preventDefault();
-              analyze(e, Object.fromEntries(new FormData(e.currentTarget)));
-            }}
-          >
-            {sources[platform][0].split(" ").map((key) => (
-              <label key={key}>
-                {labels[key]}
-                <input
-                  type={/KEY|TOKEN/.test(key) ? "password" : "text"}
-                  required
-                  className="field"
-                  name={key}
-                  autoComplete="off"
-                />
-              </label>
-            ))}
-            <button className="btn primary">
-              Analyze profile <ArrowRight size={16} />
-            </button>
-          </form>
-        </>
-      ) : (
-        <p>Open over HTTPS or localhost to use a one-time credential.</p>
-      )}
-      <button className="row" onClick={() => show("import")}>
-        Import a CSV instead <CloudUpload />
-      </button>
-      <button className="row" onClick={() => show("sources")}>
-        Server setup <Database />
-      </button>
-    </>
-  );
+function protect() {
+  document.documentElement.setAttribute("data-private-analysis", "");
+  document.dispatchEvent(new Event("private-analysis"));
 }
+const staticMode = import.meta.env.MODE === "pages";
 function App() {
   const [profiles, setProfiles] = useState(demos),
     [active, setActive] = useState(demos[0]),
@@ -426,12 +389,14 @@ function App() {
   const s = summarize(rows),
     modal = stack.at(-1);
   useEffect(() => {
+    if (staticMode) return;
     fetch("/api/sources")
       .then((r) => r.json())
       .then(setConfigured)
       .catch(() => setConfigured(null));
   }, []);
   function show(type, props = {}) {
+    if (type === "import") protect();
     setMenu(false);
     setStack((old) => [...old, { type, ...props }]);
   }
@@ -468,15 +433,16 @@ function App() {
       p,
       ...old.filter(
         (x) =>
-          x.source !== "API" ||
-          p.source !== "API" ||
+          !["API", "Public"].includes(p.source) ||
+          x.source !== p.source ||
+          x.kind !== p.kind ||
           x.platform !== p.platform ||
           x.handle !== p.handle,
       ),
     ]);
     switchTo(p);
   }
-  async function analyze(e, credentials) {
+  async function analyze(e) {
     e.preventDefault();
     if (!link.trim()) {
       setError("Paste a social profile link to begin.");
@@ -489,28 +455,36 @@ function App() {
     setPending(true);
     try {
       const target = profile(link.trim());
-      if (
-        !credentials &&
-        configured &&
-        !configured.includes(target.platform) &&
-        target.kind !== "in" &&
-        sources[target.platform][0]
-      ) {
-        show("connect", target);
-        return;
-      }
       close();
-      const res = await fetch("/api/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: link.trim(), credentials }),
-        signal: controller.signal,
-      });
-      const data = await res.json();
-      if (!res.ok) throw Error(data.error);
-      done(data);
+      protect();
+      let data;
+      if (
+        !staticMode &&
+        configured?.includes(target.platform) &&
+        target.platform !== "Bluesky" &&
+        target.kind !== "in"
+      ) {
+        try {
+          const res = await fetch("/api/analyze", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: link.trim() }),
+            signal: controller.signal,
+          });
+          if (res.ok) data = await res.json();
+        } catch {
+          controller.signal.throwIfAborted();
+        }
+      }
+      if (!data) data = await publicReport(target, controller.signal);
+      if (!controller.signal.aborted) done(data);
     } catch (e) {
-      if (!controller.signal.aborted) setError(e.message);
+      if (!controller.signal.aborted)
+        setError(
+          e.name === "TypeError" || e.name === "TimeoutError"
+            ? "Public lookup unavailable. Check the link or retry later."
+            : e.message,
+        );
     } finally {
       if (request.current === controller) setPending(false);
     }
@@ -553,7 +527,9 @@ function App() {
               <input
                 ref={input}
                 aria-label="Profile URL"
-                placeholder="Paste a social profile URL..."
+                placeholder="Paste a public profile URL..."
+                autoComplete="off"
+                maxLength={1000}
                 value={link}
                 onChange={(e) => {
                   cancel();
@@ -591,6 +567,14 @@ function App() {
           </button>
         </header>
         <div className="workspace">
+          {pending && (
+            <div role="status" className="notice busy">
+              <span>Reading public data… This can take up to 40 seconds.</span>
+              <button className="link" onClick={cancel}>
+                Cancel
+              </button>
+            </div>
+          )}
           {error && (
             <div className="notice" role="alert">
               <span>{error}</span>
@@ -617,9 +601,11 @@ function App() {
                 >
                   {source === "Sample"
                     ? "Sample data"
-                    : source === "API"
-                      ? "API snapshot"
-                      : "CSV import"}
+                    : source === "Public"
+                      ? "Public snapshot"
+                      : source === "API"
+                        ? "API snapshot"
+                        : "CSV import"}
                 </button>
               </div>
               <div className="meta">
@@ -644,8 +630,21 @@ function App() {
               )}
               <button
                 className="btn"
-                disabled={!rows.length}
-                onClick={() => show("export")}
+                disabled={!rows.length && source !== "Public"}
+                onClick={() =>
+                  rows.length
+                    ? show("export")
+                    : download("profile-summary", [
+                        {
+                          platform,
+                          name: active.name,
+                          url: active.url,
+                          source: active.via,
+                          retrieved: active.retrieved,
+                          ...active.stats,
+                        },
+                      ])
+                }
               >
                 <Download size={16} /> Export
               </button>
@@ -655,11 +654,14 @@ function App() {
             className="sections"
             key={profiles.indexOf(active) + "-" + days + "-" + page}
           >
-            {source !== "Sample" && (
+            {source === "Public" && page === "Overview" && (
+              <Snapshot report={active} about={() => show("about")} />
+            )}
+            {source !== "Sample" && posts.length > 0 && (
               <div className="coverage">
                 {fmt(rows.length)} of {fmt(posts.length)} posts · {s.n} with{" "}
                 {metric.toLowerCase()}
-                {metric !== "Likes" && (
+                {!["Likes", "Reactions"].includes(metric) && s.complete > 0 && (
                   <> · {s.complete} with complete engagement data</>
                 )}{" "}
                 {times.length > 0 && <> · Through {date(end - 1, true)}</>}
@@ -668,18 +670,41 @@ function App() {
                 </button>
               </div>
             )}
-            {page === "Overview" && (
+            {!s.n &&
+              rows.length > 0 &&
+              ["Overview", "Word analysis"].includes(page) && (
+                <Frequency rows={rows} />
+              )}
+            {page === "Overview" && rows.length > 0 && (
               <>
-                <Kpis {...context} previous={previous} />
-                <div className="visuals">
-                  <Trend {...context} start={start} end={end} info={info} />
-                  <TopWords {...{ words, metric, go, info }} open={openWord} />
-                </div>
+                {" "}
+                {s.n > 0 && (
+                  <>
+                    <Kpis {...context} previous={previous} />
+                    <div className="visuals">
+                      {rows.filter((p) => p.date && p.views != null).length >=
+                      2 ? (
+                        <Trend
+                          {...context}
+                          start={start}
+                          end={end}
+                          info={info}
+                        />
+                      ) : (
+                        <Distribution {...context} />
+                      )}
+                      <TopWords
+                        {...{ words, metric, go, info }}
+                        open={openWord}
+                      />
+                    </div>
+                  </>
+                )}
                 <Content {...context} short />
               </>
             )}
             {page === "Content" && <Content {...context} />}
-            {page === "Word analysis" && (
+            {page === "Word analysis" && s.n > 0 && (
               <Words
                 {...context}
                 words={pairs ? phrases : words}
@@ -690,7 +715,11 @@ function App() {
             {page === "Posting patterns" && <Patterns {...context} />}
           </div>
           <footer>
-            Current {metric.toLowerCase()} grouped by publish date · UTC{" "}
+            {source === "Public"
+              ? "Public snapshot · " + new Date(active.retrieved).toUTCString()
+              : "Current " +
+                metric.toLowerCase() +
+                " grouped by publish date · UTC"}
             <button className="link" onClick={info}>
               Methodology
             </button>
@@ -703,9 +732,6 @@ function App() {
           close={close}
           back={stack.length > 1 ? () => setStack(stack.slice(0, -1)) : null}
         >
-          {modal.type === "connect" && (
-            <Connect platform={modal.platform} {...{ analyze, show }} />
-          )}
           {modal.type === "import" && <Import link={link} done={done} />}
           {modal.type === "method" && <Method />}
           {modal.type === "word" && (
@@ -728,11 +754,17 @@ function App() {
               <p>
                 {source === "Sample"
                   ? "Fictional profile with simulated post metrics. Paste a link or import a CSV to analyze real content."
-                  : source === "API"
-                    ? sources[platform][1] +
-                      " Retrieved " +
+                  : source === "Public"
+                    ? publicSources[platform] +
+                      " Source: " +
+                      active.via +
+                      ". Snapshots may be cached or incomplete. Retrieved " +
                       new Date(active.retrieved).toUTCString()
-                    : "Local CSV. " + active.skipped + " total rows skipped."}
+                    : source === "API"
+                      ? sources[platform][1] +
+                        " Retrieved " +
+                        new Date(active.retrieved).toUTCString()
+                      : "Local CSV. " + active.skipped + " total rows skipped."}
               </p>
               <p>
                 {rows.length} posts in selection. {s.n} with{" "}
@@ -811,11 +843,11 @@ function App() {
               <button
                 className="btn primary"
                 onClick={() => {
-                  setLink("https://bsky.app/profile/bsky.app");
+                  setLink("https://x.com/NASA");
                   add();
                 }}
               >
-                Try a public Bluesky link <ArrowRight size={16} />
+                Try a public X link <ArrowRight size={16} />
               </button>
               <h3>Explore your data</h3>
               <p>
@@ -835,29 +867,30 @@ function App() {
             <>
               <h2>Data sources</h2>
               <p>
-                All platforms support local CSV imports. When analyzing a link,
-                you can provide one-time API credentials. For persistent access,
-                configure the server. Set the listed variables in a private .env
-                file and restart the server. Configured credentials may still
-                need permissions.
+                Paste a public profile URL. Your browser sends only the
+                canonical profile address or handle to the public data
+                providers. Jina Reader retrieves public pages. FxTwitter
+                supplies X account totals, Microlink can provide LinkedIn and X
+                metadata and Bluesky serves its own feed. These providers can
+                receive your IP address and may cache results.
               </p>
-              {Object.entries(sources).map(([name, [keys, desc]]) => (
+              <p>
+                Profiles may expose only a subset of posts or a summary. No
+                hidden metrics are estimated. Local CSV imports stay in this
+                browser.
+              </p>
+              {Object.entries(publicSources).map(([name, desc]) => (
                 <div className="source" key={name}>
                   <strong>
                     <Brand name={name} />
                     {name}
                   </strong>
                   <small>
-                    {!configured
-                      ? "Unknown"
-                      : configured.includes(name)
-                        ? keys
-                          ? "Configured"
-                          : "Public"
-                        : "Key required"}
+                    {configured?.includes(name) && name !== "Bluesky"
+                      ? "Server connected"
+                      : "Public lookup"}
                   </small>
                   <p>{desc}</p>
-                  {keys && <code>{keys}</code>}
                 </div>
               ))}
               <button className="btn" onClick={() => show("import")}>

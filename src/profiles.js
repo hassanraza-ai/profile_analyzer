@@ -17,7 +17,7 @@ export const sources = {
   ],
   LinkedIn: [
     "LINKEDIN_TOKEN LINKEDIN_VERSION LINKEDIN_ORG_ID LINKEDIN_SLUG",
-    "Connected organization with posts and reporting access. Up to 30 posts with impressions. Personal profiles require CSV.",
+    "Connected organization with posts and reporting access. Up to 30 posts with impressions. Personal profiles use public snapshots.",
   ],
   TikTok: [
     "TIKTOK_TOKEN",
@@ -68,7 +68,7 @@ export function profile(input) {
   } else if (host === "facebook.com") {
     platform = "Facebook";
     if (!b) id = a === "profile.php" ? u.searchParams.get("id") : a;
-  } else if (host === "linkedin.com") {
+  } else if (/^(?:[a-z]{2}\.)?linkedin\.com$/.test(host)) {
     platform = "LinkedIn";
     if (["company", "in"].includes(a)) {
       kind = a;

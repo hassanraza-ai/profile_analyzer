@@ -113,7 +113,7 @@ function Spark({ data }) {
 export function Kpis({ rows, previous, metric, video }) {
   const stats = summarize(rows),
     before = summarize(previous),
-    likes = metric === "Likes";
+    likes = ["Likes", "Reactions"].includes(metric);
   const days = [
     ...new Set(rows.filter((p) => p.date).map((p) => p.date.slice(0, 10))),
   ]
@@ -133,8 +133,15 @@ export function Kpis({ rows, previous, metric, video }) {
         ],
         ["Avg. " + metric.toLowerCase(), "avg", ChartNoAxesCombined, "#4384f6"],
         likes
-          ? ["Avg. replies", "comments", MessageCircle, "#9163eb"]
-          : ["Engagement rate", "rate", Heart, "#925bee"],
+          ? ["Avg. comments", "comments", MessageCircle, "#9163eb"]
+          : stats.complete
+            ? ["Engagement rate", "rate", Heart, "#925bee"]
+            : [
+                "Median " + metric.toLowerCase(),
+                "median",
+                ChartNoAxesCombined,
+                "#925bee",
+              ],
         [
           video ? "Videos published" : "Posts published",
           "count",

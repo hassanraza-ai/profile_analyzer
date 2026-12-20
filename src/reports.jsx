@@ -85,11 +85,20 @@ function Pager({ n, page, setPage }) {
   );
 }
 export function TopWords({ words, metric, go, open, info }) {
-  const best = sorted(
+  let best = sorted(
     words.filter((w) => !common.has(w.term) && w.n >= 3 && w.others >= 3),
     "lift",
   ).slice(0, 5);
-  const max = Math.max(1, ...best.map((w) => Math.abs(w.lift)));
+  const frequency = !best.length;
+  if (frequency)
+    best = sorted(
+      words.filter((w) => !common.has(w.term)),
+      "n",
+    ).slice(0, 5);
+  const max = Math.max(
+    1,
+    ...best.map((w) => (frequency ? w.n : Math.abs(w.lift))),
+  );
   return (
     <article className="card panel topwords">
       <div className="sectionHead">
@@ -100,7 +109,11 @@ export function TopWords({ words, metric, go, open, info }) {
           View all <ArrowRight />
         </button>
       </div>
-      <p>Estimated {metric.toLowerCase()} lift by word</p>
+      <p>
+        {frequency
+          ? "Posts containing each word · limited sample"
+          : "Estimated " + metric.toLowerCase() + " lift by word"}
+      </p>
       <div className="bars">
         {best.length ? (
           best.map((w) => (
@@ -113,13 +126,15 @@ export function TopWords({ words, metric, go, open, info }) {
               <div>
                 <i
                   style={{
-                    width: (Math.abs(w.lift) / max) * 100 + "%",
-                    background: w.lift < 0 ? "#f78c82" : undefined,
+                    width:
+                      ((frequency ? w.n : Math.abs(w.lift)) / max) * 100 + "%",
+                    background:
+                      !frequency && w.lift < 0 ? "#f78c82" : undefined,
                   }}
                 />
               </div>
-              <b className={w.lift < 0 ? "negative" : "positive"}>
-                {percent(w.lift)}
+              <b className={!frequency && w.lift < 0 ? "negative" : "positive"}>
+                {frequency ? w.n : percent(w.lift)}
               </b>
             </button>
           ))
@@ -142,7 +157,7 @@ export function postExport(rows, metric, source) {
       title: p.title,
       date: p.date,
       [metric]: p.views,
-      ...(metric === "Likes"
+      ...(["Likes", "Reactions"].includes(metric)
         ? {}
         : { likes: p.likes, engagement_percent: rate(p) }),
       comments: p.comments,
@@ -159,9 +174,9 @@ function PostsTable({ posts, metric, video, open }) {
             <th>{video ? "Video title" : "Post"}</th>
             <th>Published</th>
             <th>{metric}</th>
-            {metric !== "Likes" && <th>Likes</th>}
+            {!["Likes", "Reactions"].includes(metric) && <th>Likes</th>}
             <th>Comments</th>
-            {metric !== "Likes" && <th>Engagement</th>}
+            {!["Likes", "Reactions"].includes(metric) && <th>Engagement</th>}
             <th />
           </tr>
         </thead>
@@ -180,9 +195,11 @@ function PostsTable({ posts, metric, video, open }) {
               </td>
               <td>{date(p.date, true)}</td>
               <td className="bold">{fmt(p.views)}</td>
-              {metric !== "Likes" && <td>{fmt(p.likes)}</td>}
+              {!["Likes", "Reactions"].includes(metric) && (
+                <td>{fmt(p.likes)}</td>
+              )}
               <td>{fmt(p.comments)}</td>
-              {metric !== "Likes" && (
+              {!["Likes", "Reactions"].includes(metric) && (
                 <td>{rate(p) == null ? "—" : fmt(rate(p), 2) + "%"}</td>
               )}
               <td>
@@ -242,7 +259,10 @@ export function Content({
                   setPage(0);
                 }}
                 items={["views", "date", "likes", "comments"]
-                  .filter((k) => k !== "likes" || metric !== "Likes")
+                  .filter(
+                    (k) =>
+                      k !== "likes" || !["Likes", "Reactions"].includes(metric),
+                  )
                   .map((k) => [
                     k,
                     {
@@ -546,7 +566,9 @@ export function PostDetail({ p, metric, words, open }) {
       <Stats
         data={{
           [metric]: fmt(p.views),
-          ...(metric === "Likes" ? {} : { Likes: fmt(p.likes) }),
+          ...(["Likes", "Reactions"].includes(metric)
+            ? {}
+            : { Likes: fmt(p.likes) }),
           Comments: fmt(p.comments),
         }}
       />

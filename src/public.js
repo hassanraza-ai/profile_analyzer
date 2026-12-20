@@ -1,0 +1,537 @@
+// Public lookups run on the visitor's device, including on static GitHub Pages.
+// Parse an inert document only. Never inject remote markup into the application.
+import { parseHTML } from "linkedom";
+import { profile } from "./profiles.js";
+
+export const publicSources = {
+  X: "Public posts with views, likes and replies from Jina Reader. FxTwitter provides account totals when available.",
+  LinkedIn:
+    "Personal profiles and companies. Public posts and article headlines use reactions. Impressions are private.",
+  YouTube:
+    "Visible videos and approximate view counts. Relative publication ages are not treated as exact dates.",
+  Instagram:
+    "Profile totals and any public grid captions. Engagement is often hidden.",
+  Facebook:
+    "Public Page totals when available. Facebook often limits post access for visitors.",
+  TikTok: "Profile totals and any public videos with visible metrics.",
+  Bluesky:
+    "Up to 100 public feed entries. Excludes reposts and replies. Uses likes.",
+};
+function canonical({ id, kind, platform }) {
+  const name = encodeURIComponent(id);
+  return {
+    X: "https://x.com/" + name,
+    LinkedIn: "https://www.linkedin.com/" + kind + "/" + name + "/",
+    Instagram: "https://www.instagram.com/" + name + "/",
+    Facebook: "https://www.facebook.com/" + name + "/",
+    TikTok: "https://www.tiktok.com/@" + name,
+    YouTube:
+      "https://www.youtube.com/" +
+      { id: "channel/", forHandle: "@", forUsername: "user/" }[kind] +
+      name +
+      "/videos",
+    Bluesky: "https://bsky.app/profile/" + name,
+  }[platform];
+}
+const clean = (s) => s?.replace(/\s+/gu, " ").trim() || "";
+const number = (n) =>
+  n != null && /^\d+$/.test(String(n)) && Number.isSafeInteger(+n) ? +n : null;
+const text = (x) => clean(x?.textContent);
+const attr = (el, key) => el?.getAttribute(key);
+const meta = (d, key) =>
+  attr(d.querySelector('meta[property="og:' + key + '"]'), "content") || "";
+const iso = (x) =>
+  x != null && Number.isFinite(Date.parse(x))
+    ? new Date(x).toISOString()
+    : null;
+const same = (a, b) => a?.toLowerCase() === b?.toLowerCase();
+function count(value) {
+  const m = String(value)
+    .replaceAll(",", "")
+    .match(/^(\d+(?:\.\d+)?)\s*(k|m|b|thousand|million|billion)?$/i);
+  if (!m) return null;
+  return number(
+    Math.round(
+      +m[1] * ({ k: 1e3, m: 1e6, b: 1e9 }[m[2]?.[0]?.toLowerCase()] || 1),
+    ),
+  );
+}
+function getJSON(el) {
+  try {
+    return JSON.parse(el.textContent);
+  } catch {
+    return null;
+  }
+}
+function summary(d) {
+  const description = meta(d, "description");
+  const stats = {};
+  for (const [label, rx] of Object.entries({
+    Followers: "followers",
+    Following: "following",
+    Posts: "posts",
+    "Talking about this": "talking about this",
+  })) {
+    const value = description.match(
+      new RegExp("([0-9][0-9,.]*[KMB]?) " + rx + "\\b", "i"),
+    )?.[1];
+    if (value) stats[label] = value;
+  }
+  return stats;
+}
+function record(id, title, date, views, likes, comments, url) {
+  return {
+    id: String(id),
+    title: clean(title).slice(0, 12000),
+    date: iso(date),
+    views: number(views),
+    likes: number(likes),
+    comments: number(comments),
+    url,
+  };
+}
+function linkedin(d, r) {
+  const nodes = [...d.querySelectorAll('script[type="application/ld+json"]')]
+    .flatMap((el) => getJSON(el))
+    .flatMap((x) => x?.["@graph"] || x)
+    .filter(Boolean);
+  function owner(url) {
+    try {
+      const p = profile(url);
+      return (
+        p.platform === "LinkedIn" && p.kind === r.kind && same(p.id, r.handle)
+      );
+    } catch {
+      return false;
+    }
+  }
+  const who = nodes.find(
+    (n) => ["Person", "Organization"].includes(n["@type"]) && owner(n.url),
+  );
+  const match = d.title?.match(/^(.+?)(?: - .*?)? \| LinkedIn$/);
+  if (!who && !match) return;
+  if (!who && meta(d, "url") && !owner(meta(d, "url"))) return;
+  r.name = who?.name || match[1];
+  if (/sign in|not found|login|join linkedin/i.test(r.name)) {
+    r.name = null;
+    return;
+  }
+  r.bio = who?.description || meta(d, "description");
+  r.stats = summary(d);
+  function interactions(n, type) {
+    return number(
+      [n.interactionStatistic]
+        .flat()
+        .find((x) => x?.interactionType?.endsWith("/" + type + "Action"))
+        ?.userInteractionCount,
+    );
+  }
+  const followers = who && interactions(who, "Follow");
+  if (followers != null) r.stats.Followers = followers;
+  const cards = new Map();
+  for (const card of d.querySelectorAll(
+    ".main-article-card,.profile-activity-card,article.main-feed-activity-card",
+  )) {
+    const link = attr(
+      card.querySelector('a[href*="/pulse/"],a[href*="/posts/"]'),
+      "href",
+    )?.split("?")[0];
+    const id = attr(card, "data-activity-urn")?.split(":").pop();
+    const key = id || link;
+    if (!key) continue;
+    const comments = number(
+      attr(card.querySelector("[data-num-comments]"), "data-num-comments"),
+    );
+    cards.set(key, comments);
+  }
+  for (const n of nodes) {
+    if (
+      !["SocialMediaPosting", "DiscussionForumPosting", "Article"].includes(
+        n["@type"],
+      ) ||
+      !owner(n.author?.url)
+    )
+      continue;
+    const url = n.url || n.mainEntityOfPage;
+    if (
+      typeof url !== "string" ||
+      !/^https:\/\/(?:[\w-]+\.)?linkedin\.com\/(posts|pulse)\//.test(url)
+    )
+      continue;
+    const key = url.match(/activity-(\d+)/)?.[1] || url;
+    const reactions = interactions(n, "Like");
+    const title = n["@type"] === "Article" ? n.headline : n.text || n.headline;
+    if (!title) continue;
+    r.posts.push(
+      record(
+        key,
+        title,
+        n.datePublished,
+        reactions,
+        null,
+        cards.get(key) ?? cards.get(url) ?? interactions(n, "Comment"),
+        url,
+      ),
+    );
+  }
+  // Some company updates have a visible card but no JSON-LD entry.
+  for (const card of d.querySelectorAll("article.main-feed-activity-card")) {
+    const id = attr(card, "data-activity-urn")?.split(":").pop();
+    if (!/^\d{18,20}$/.test(id) || r.posts.some((p) => p.id === id)) continue;
+    const author = attr(
+      card.querySelector('a[data-tracking-control-name$="feed-actor-name"]'),
+      "href",
+    );
+    if (
+      !owner(author) ||
+      card.querySelector('[data-tracking-control-name$="feed-reaction-header"]')
+    )
+      continue;
+    const title = text(
+      card.querySelector(
+        '[data-test-id="main-feed-activity-card__commentary"]',
+      ),
+    );
+    const reactions = attr(
+      card.querySelector("[data-num-reactions]"),
+      "data-num-reactions",
+    );
+    if (title)
+      r.posts.push(
+        record(
+          id,
+          title,
+          null,
+          reactions,
+          null,
+          cards.get(id),
+          "https://www.linkedin.com/feed/update/urn:li:activity:" + id + "/",
+        ),
+      );
+  }
+  r.metric = "Reactions";
+}
+function twitter(d, r) {
+  const title = d.title.match(/^(.+) \(@([\w]+)\) (?:\/|on) X$/i);
+  if (title && same(title[2], r.handle)) {
+    r.name = title[1];
+    for (const el of d.querySelectorAll(
+      'a[href$="/following"],a[href$="/verified_followers"],a[href$="/followers"]',
+    )) {
+      const parts = text(el).match(/^([\d.,]+[KMB]?) (Following|Followers)$/);
+      if (parts) r.stats[parts[2]] = parts[1];
+    }
+  }
+  for (const card of d.querySelectorAll("article")) {
+    if (card.parentElement?.closest("article")) continue;
+    const own = (sel) =>
+      [...card.querySelectorAll(sel)].filter(
+        (el) => el.closest("article") === card,
+      );
+    const href = own('a[href*="/status/"]')
+      .map((a) => attr(a, "href"))
+      .find((h) => /\/status\/\d+$/.test(h));
+    const match = href?.match(/\/([\w]+)\/status\/(\d+)$/);
+    if (!match || !same(match[1], r.handle)) continue;
+    const id = match[2];
+    const body = own('[data-testid="tweetText"], [lang]')[0];
+    if (!body) continue;
+    for (const a of body.querySelectorAll('a[href^="https://t.co/"]'))
+      a.remove();
+    const labels = own("[aria-label]")
+      .map((el) => attr(el, "aria-label"))
+      .join(" ");
+    function metric(key) {
+      return count(
+        labels.match(
+          new RegExp("(?:^|\\s)([\\d,.]+[KMB]?) (?:" + key + ")\\b", "i"),
+        )?.[1],
+      );
+    }
+    const timestamp = Number(BigInt(id) >> 22n) + 1288834974657;
+    const date =
+      attr(own("time")[0], "datetime") ||
+      (id.length >= 15 && timestamp <= Date.now() + 86400000
+        ? new Date(timestamp).toISOString()
+        : null);
+    r.posts.push(
+      record(
+        id,
+        text(body),
+        date,
+        metric("views?"),
+        metric("likes?"),
+        metric("replies|reply"),
+        "https://x.com/" + r.handle + "/status/" + id,
+      ),
+    );
+  }
+  if (r.posts.length && !r.posts.some((p) => p.views != null)) {
+    r.metric = "Likes";
+    r.posts.forEach((p) => (p.views = p.likes));
+  }
+}
+function youtube(d, r) {
+  r.name =
+    text(d.querySelector("h1")) ||
+    meta(d, "title") ||
+    d.title.replace(/ - YouTube$/, "");
+  if (/^YouTube$|^Before you continue/i.test(r.name)) r.name = "";
+  for (const link of d.querySelectorAll(
+    'h3 a[href*="watch?v="],a#video-title-link',
+  )) {
+    const id = attr(link, "href")?.match(/[?&]v=([\w-]{11})\b/)?.[1];
+    if (!id) continue;
+    const card =
+      link.closest("yt-lockup-view-model,ytd-rich-item-renderer") ||
+      link.parentElement.parentElement;
+    const raw =
+      attr(card.querySelector('[aria-label$=" views"]'), "aria-label") ||
+      attr(link, "aria-label") ||
+      "";
+    const value =
+      raw.match(
+        /([\d,.]+(?:\s*(?:million|thousand|billion|[kmb]))?) views?\b/i,
+      )?.[1] ||
+      text(
+        card.querySelector(
+          ".ytContentMetadataViewModelMetadataText,#metadata-line span",
+        ),
+      ).replace(/ views?$/, "");
+    r.posts.push(
+      record(
+        id,
+        text(link),
+        null,
+        count(value),
+        null,
+        null,
+        "https://youtu.be/" + id,
+      ),
+    );
+  }
+}
+function social(d, r) {
+  r.stats = summary(d);
+  r.name = meta(d, "title").split(" (@")[0];
+  if (!Object.keys(r.stats).length) r.name = null;
+  if (r.platform === "Facebook") {
+    r.bio = meta(d, "description");
+    return;
+  }
+  r.metric = "Likes";
+  for (const el of d.querySelectorAll('script[type="application/json"]')) {
+    if (!el.textContent.includes("polaris_ordered_timeline_connection"))
+      continue;
+    const queue = [getJSON(el)];
+    while (queue.length) {
+      const obj = queue.pop();
+      if (!obj || typeof obj !== "object") continue;
+      const list = obj.polaris_ordered_timeline_connection?.edges;
+      if (!Array.isArray(list)) {
+        for (const child of Object.values(obj)) queue.push(child);
+        continue;
+      }
+      for (const { node: n } of list) {
+        if (
+          !n?.caption?.text ||
+          !/^[-\w]+$/.test(n.code) ||
+          (n.user?.username && !same(n.user.username, r.handle))
+        )
+          continue;
+        r.posts.push(
+          record(
+            n.code,
+            n.caption.text,
+            null,
+            n.like_count,
+            n.like_count,
+            n.comment_count,
+            "https://www.instagram.com/p/" + n.code + "/",
+          ),
+        );
+      }
+    }
+  }
+}
+function tiktok(d, r) {
+  const data = getJSON(d.querySelector("#__UNIVERSAL_DATA_FOR_REHYDRATION__"))
+    ?.__DEFAULT_SCOPE__?.["webapp.user-detail"]?.userInfo;
+  const u = data?.user,
+    s = data?.statsV2 || data?.stats;
+  if (!u || !same(u.uniqueId, r.handle) || u.privateAccount) return;
+  r.name = u.nickname || r.handle;
+  r.bio = u.signature;
+  r.stats = {
+    Followers: number(s?.followerCount),
+    Following: number(s?.followingCount),
+    Likes: number(s?.heartCount),
+    Videos: number(s?.videoCount),
+  };
+  for (const video of data.itemList || []) {
+    if (!/^\d+$/.test(video.id)) continue;
+    r.posts.push(
+      record(
+        video.id,
+        video.desc,
+        video.createTime
+          ? new Date(+video.createTime * 1000).toISOString()
+          : null,
+        video.stats?.playCount,
+        video.stats?.diggCount,
+        video.stats?.commentCount,
+        r.url + "/video/" + video.id,
+      ),
+    );
+  }
+}
+export function parsePublic(target, html) {
+  const r = {
+    platform: target.platform,
+    kind: target.kind,
+    name: null,
+    handle: target.id,
+    url: canonical(target),
+    posts: [],
+    metric: "Views",
+    stats: {},
+    source: "Public",
+    retrieved: new Date().toISOString(),
+    via: "Jina Reader",
+  };
+  if (html) {
+    const d = parseHTML(html).document;
+    const read = {
+      X: twitter,
+      LinkedIn: linkedin,
+      YouTube: youtube,
+      Instagram: social,
+      Facebook: social,
+      TikTok: tiktok,
+    }[target.platform];
+    read(d, r);
+  }
+  r.posts = [...new Map(r.posts.map((p) => [p.id, p])).values()].slice(0, 100);
+  return r;
+}
+async function load(url, signal, html = false) {
+  const res = await fetch(url, {
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    signal: AbortSignal.any([
+      signal,
+      AbortSignal.timeout(html ? 30000 : 10000),
+    ]),
+    headers: html ? { "X-Return-Format": "html" } : {},
+  });
+  if (!res.ok) throw Error("Public source returned " + res.status);
+  if (+res.headers.get("content-length") > 9000000)
+    throw Error("Response too large");
+  return html ? res.text() : res.json();
+}
+async function bluesky(target, signal) {
+  const { feed } = await load(
+    "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=" +
+      encodeURIComponent(target.id) +
+      "&limit=100&filter=posts_no_replies",
+    signal,
+  );
+  const r = parsePublic(target, "");
+  r.metric = "Likes";
+  r.via = "Bluesky";
+  for (const { post: p, reason } of feed) {
+    if (reason || p.record.reply) continue;
+    r.handle = p.author.handle;
+    r.name = p.author.displayName || r.handle;
+    r.posts.push(
+      record(
+        p.uri,
+        p.record.text,
+        p.record.createdAt,
+        p.likeCount,
+        p.likeCount,
+        p.replyCount,
+        canonical({ ...target, id: r.handle }) +
+          "/post/" +
+          encodeURIComponent(p.uri.split("/").pop()),
+      ),
+    );
+  }
+  return r;
+}
+export async function publicReport(target, signal) {
+  const url = canonical(target);
+  let r;
+  if (target.platform === "Bluesky") {
+    r = await bluesky(target, signal);
+  } else {
+    const [page, account] = await Promise.allSettled([
+      load("https://r.jina.ai/" + url, signal, true).then((html) =>
+        parsePublic(target, html),
+      ),
+      target.platform === "X"
+        ? load(
+            "https://api.fxtwitter.com/" + encodeURIComponent(target.id),
+            signal,
+          )
+        : null,
+    ]);
+    signal.throwIfAborted();
+    r = page.value || parsePublic(target, "");
+    const u = account.value?.user;
+    if (u && same(u.screen_name, target.id) && !u.protected) {
+      r.name = u.name || u.screen_name;
+      r.bio = u.description;
+      r.stats = {
+        Followers: number(u.followers),
+        Following: number(u.following),
+        "Lifetime posts": number(u.tweets),
+        "Media posts": number(u.media_count),
+      };
+      r.via = r.posts.length ? "Jina Reader and FxTwitter" : "FxTwitter";
+    }
+    if (
+      ["X", "LinkedIn"].includes(target.platform) &&
+      !r.name &&
+      !r.posts.length
+    ) {
+      const fallback = await load(
+        "https://api.microlink.io/?url=" + encodeURIComponent(url),
+        signal,
+      ).catch(() => null);
+      const m = fallback?.data;
+      if (
+        m?.title &&
+        m.url &&
+        !/not found|sign in|login|join linkedin/i.test(m.title) &&
+        m.description &&
+        /\| LinkedIn$|\) on X$/.test(m.title)
+      ) {
+        const p = profile(m.url);
+        if (
+          p.platform === target.platform &&
+          p.kind === target.kind &&
+          same(p.id, target.id)
+        ) {
+          r.name = m.author || m.title.split(" |")[0];
+          r.bio = m.description;
+          r.via = "Microlink";
+          const followers = m.description.match(/([\d,]+) followers/i)?.[1];
+          if (followers) r.stats.Followers = followers;
+        }
+      }
+    }
+  }
+  signal.throwIfAborted();
+  if (
+    !r.posts.length &&
+    (!r.name || (!r.bio && !Object.values(r.stats).some((x) => x != null)))
+  )
+    throw Error(
+      "No public data was returned for this " +
+        target.platform +
+        " profile. Check the link or retry later. The platform may require sign-in or limit public access.",
+    );
+  r.name = r.name || target.id;
+  return r;
+}

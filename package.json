@@ -12,12 +12,14 @@
     "test": "node --test",
     "dev": "npm run build && npm start",
     "format": "prettier --write src server.js providers.js test index.html package.json",
-    "preview": "HOST=0.0.0.0 npm start"
+    "preview": "HOST=0.0.0.0 npm start",
+    "pages": "vite build --mode pages --base=/profile_analyzer/ --outDir=dist-pages"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",
     "express": "^5.3.0",
     "jstat": "^1.9.6",
+    "linkedom": "^0.18.15",
     "lucide-react": "^1.94.0",
     "papaparse": "^5.7.2",
     "react": "^19.3.1",
