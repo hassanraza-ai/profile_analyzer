@@ -1,0 +1,873 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import "@fontsource-variable/inter";
+import "./style.css";
+import {
+  Activity,
+  ArrowRight,
+  BookOpen,
+  CalendarDays,
+  CircleHelp,
+  CloudUpload,
+  Database,
+  Download,
+  FileSpreadsheet,
+  Files,
+  LayoutDashboard,
+  Link2,
+  Menu,
+  Plus,
+  TextSearch,
+  X,
+  LoaderCircle,
+  Clock3,
+  ArrowLeft,
+  Trash2,
+} from "lucide-react";
+import { sources, profile } from "./profiles.js";
+import { range, day, dated, associations, summarize, tokens } from "./stats.js";
+import { download, parseCSV } from "./csv.js";
+import { demos } from "./demo.js";
+import { date, fmt, Kpis, Trend, Select } from "./charts.jsx";
+import {
+  TopWords,
+  Content,
+  Words,
+  PostDetail,
+  WordDetail,
+  Patterns,
+  postExport,
+  wordExport,
+} from "./reports.jsx";
+
+function Brand({ name }) {
+  if (name === "YouTube")
+    return (
+      <svg viewBox="0 0 22 16" width="19" aria-label={name}>
+        <rect width="22" height="16" rx="5" fill="#f00" />
+        <path fill="white" d="M9 4.5 15 8 9 11.5Z" />
+      </svg>
+    );
+  if (name === "Instagram")
+    return (
+      <span className="ig" aria-label={name}>
+        <i />
+      </span>
+    );
+  if (name === "X")
+    return (
+      <svg viewBox="0 0 24 24" width="16" aria-label={name}>
+        <path
+          d="M2 2h6l14 20h-6ZM2 22l8-9m4-4 7-7"
+          stroke="currentColor"
+          fill="none"
+          strokeWidth="2"
+        />
+      </svg>
+    );
+  return <Activity size={16} />;
+}
+function Avatar({ user }) {
+  return user.avatar ? (
+    <img className="avatar" alt="" src={user.avatar} />
+  ) : (
+    <span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span>
+  );
+}
+const nav = [
+  ["Overview", LayoutDashboard],
+  ["Content", Files],
+  ["Word analysis", TextSearch],
+  ["Posting patterns", Clock3],
+];
+function Sidebar({
+  page,
+  go,
+  profiles,
+  active,
+  switchTo,
+  add,
+  show,
+  menu,
+  close,
+}) {
+  return (
+    <>
+      <button
+        className={"shade " + (menu ? "visible" : "")}
+        onClick={close}
+        aria-label="Close navigation"
+      />
+      <aside className={menu ? "visible" : ""}>
+        <button className="logo" onClick={() => go("Overview")}>
+          <img src="/mark.svg" width="33" height="33" alt="" />
+          Profile Analyzer
+        </button>
+        <nav>
+          <small>Analytics</small>
+          {nav.map(([name, Icon]) => (
+            <button
+              key={name}
+              className={"navitem " + (page === name ? "current" : "")}
+              onClick={() => go(name)}
+            >
+              <Icon />
+              {name}
+            </button>
+          ))}
+        </nav>
+        <nav className="profiles">
+          <div className="sectionHead">
+            <small>Profiles</small>
+            <button aria-label="Add profile" className="icon" onClick={add}>
+              <Plus size={17} />
+            </button>
+          </div>
+          {profiles.map((p, i) => (
+            <button
+              className={"navitem account " + (active === p ? "selected" : "")}
+              key={i}
+              title={p.source + " · " + p.platform}
+              onClick={() => switchTo(p)}
+            >
+              <Avatar user={p} />
+              <span>{p.name}</span>
+              <Brand name={p.platform} />
+            </button>
+          ))}
+        </nav>
+        <nav className="foot">
+          <button className="navitem" onClick={() => show("sources")}>
+            <Database />
+            Data sources
+          </button>
+          <button className="navitem" onClick={() => show("method")}>
+            <BookOpen />
+            Methodology
+          </button>
+        </nav>
+      </aside>
+    </>
+  );
+}
+function Modal({ children, close, back }) {
+  const ref = useRef();
+  useEffect(() => {
+    const d = ref.current;
+    d.showModal();
+    document.body.style.overflow = "hidden";
+    return () => {
+      d.close();
+      document.body.style.overflow = "";
+    };
+  }, []);
+  return (
+    <dialog
+      aria-label="Report details"
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) close();
+      }}
+    >
+      <div className="dialogContent">
+        {back && (
+          <button className="link back" onClick={back}>
+            <ArrowLeft /> Back
+          </button>
+        )}
+        <button className="icon close" aria-label="Close" onClick={close}>
+          <X size={19} />
+        </button>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+function Import({ link, done }) {
+  let hint;
+  try {
+    hint = profile(link);
+  } catch {}
+  const [name, setName] = useState(hint?.id || ""),
+    [platform, setPlatform] = useState(hint?.platform || "YouTube"),
+    [error, setError] = useState("");
+  async function load(file) {
+    if (!file) return;
+    try {
+      if (file.size > 8000000) throw Error("Choose a CSV smaller than 8 MB.");
+      const report = parseCSV(await file.text());
+      done({
+        ...report,
+        name: name.trim() || file.name.replace(/\.csv$/i, ""),
+        platform,
+        source: "CSV",
+        handle: "",
+      });
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+  return (
+    <>
+      <h2>Import CSV</h2>
+      <p>
+        One row per post. Required columns are <b>title</b> or <b>caption</b>{" "}
+        and <b>views</b>, <b>impressions</b> or <b>likes</b>. Add date, likes
+        and comments for more detail.
+      </p>
+      <div className="controls">
+        <input
+          className="field"
+          aria-label="Profile name"
+          placeholder="Profile name"
+          value={name}
+          maxLength="80"
+          onChange={(e) => setName(e.target.value)}
+        />
+        <Select
+          label="Platform"
+          value={platform}
+          items={[...Object.keys(sources), "Other"].map((s) => [s, s])}
+          onChange={setPlatform}
+        />
+      </div>
+      <label className="upload">
+        <FileSpreadsheet size={28} /> Choose or drop a CSV file
+        <input
+          type="file"
+          accept=".csv,text/csv"
+          onChange={(e) => {
+            load(e.target.files[0]);
+            e.target.value = "";
+          }}
+        />
+      </label>
+      {error && (
+        <p className="negative" role="alert">
+          {error}
+        </p>
+      )}
+      <button
+        className="link"
+        onClick={() =>
+          download("profile-template", [
+            {
+              title: "Example video",
+              date: "2026-01-01",
+              views: 1200,
+              likes: 32,
+              comments: 9,
+            },
+          ])
+        }
+      >
+        <Download />
+        Download template
+      </button>
+      <p>
+        Use YYYY-MM-DD or ISO timestamps. Dates with slashes use MM/DD/YYYY. Up
+        to 5,000 posts. Files are processed in this tab and cleared on refresh.
+      </p>
+    </>
+  );
+}
+function Method() {
+  return (
+    <>
+      <h2>Methodology</h2>
+      <h3>Coverage and timing</h3>
+      <p>
+        The overview sums current counts by publication date in UTC. The chart
+        shows lifetime performance of posts published in each interval, not
+        views earned that day. An empty interval sits at zero. Sparklines show
+        the last 18 publishing dates. Date windows end on the latest dated post
+        and include that date. Deltas compare against the preceding window of
+        equal length. Missing posts or truncated histories can bias comparisons.
+      </p>
+      <h3>Metrics</h3>
+      <p>
+        Average = total divided by measured posts. Engagement = 100 × (total
+        likes + comments) / total views or impressions, using only posts with
+        all three counts. Blanks are unavailable, zeros are measurements.
+        Quartiles use linear interpolation. For like-only reports, average
+        replies replaces engagement.
+      </p>
+      <h3>Words and phrases</h3>
+      <p>
+        We normalize Unicode, lowercase, remove URLs and split into
+        letter/number tokens, preserving internal apostrophes. Two-word phrases
+        use adjacent tokens. Each post counts once per term. Empty captions and
+        missing outcomes are excluded. The overview ranks words with at least
+        three posts per group and hides common English words. The full table
+        includes every observed term.
+      </p>
+      <h3>Estimated lift</h3>
+      <p>
+        Compute ln(1 + count) for each post, then subtract the mean log count
+        without a word from the mean with it. Lift = 100 × (exp(difference) −
+        1). This reduces the influence of viral posts and handles zeros.
+        Arithmetic means can give different rankings.
+      </p>
+      <h3>Uncertainty</h3>
+      <p>
+        With at least 10 posts per group and nonzero combined standard error, we
+        use a two-sided Welch t-test on log counts, transform its 95% interval
+        back to lift and apply Benjamini–Hochberg to eligible tests within the
+        period, separately for words and phrases. Search and sorting do not
+        reset the adjustment. Intervals are unadjusted. A dash means no
+        estimate. Within-month lift uses the mean of the log differences across
+        months containing both groups, weighted by (with × without) / (with +
+        without), then converted to percent. It is a descriptive sensitivity
+        check.
+      </p>
+      <p>
+        These are exploratory associations. The tests assume independent posts,
+        which a series or shared audience may violate. Co-occurring words,
+        topic, promotion, post age, format and audience growth can drive the
+        differences. Changing a title is not guaranteed to change views.
+      </p>
+    </>
+  );
+}
+function Connect({ platform, analyze, show }) {
+  const labels = {
+    YOUTUBE_API_KEY: "YouTube Data API v3 key",
+    X_BEARER_TOKEN: "X API bearer token",
+    INSTAGRAM_TOKEN: "Instagram user access token",
+    FACEBOOK_PAGE_TOKEN: "Facebook Page access token",
+    LINKEDIN_TOKEN: "LinkedIn access token",
+    LINKEDIN_VERSION: "API version (YYYYMM)",
+    LINKEDIN_ORG_ID: "Organization ID",
+    LINKEDIN_SLUG: "Company URL slug",
+    TIKTOK_TOKEN: "TikTok access token",
+  };
+  return (
+    <>
+      <h2>Connect {platform}</h2>
+      <p>{sources[platform][1]}</p>
+      {window.isSecureContext ? (
+        <>
+          <p>
+            Enter API credentials for this lookup only. The app sends them to
+            this server to request your data and does not save them. Only use a
+            server you trust.
+          </p>
+          <form
+            className="connect"
+            autoComplete="off"
+            onSubmit={(e) => {
+              e.preventDefault();
+              analyze(e, Object.fromEntries(new FormData(e.currentTarget)));
+            }}
+          >
+            {sources[platform][0].split(" ").map((key) => (
+              <label key={key}>
+                {labels[key]}
+                <input
+                  type={/KEY|TOKEN/.test(key) ? "password" : "text"}
+                  required
+                  className="field"
+                  name={key}
+                  autoComplete="off"
+                />
+              </label>
+            ))}
+            <button className="btn primary">
+              Analyze profile <ArrowRight size={16} />
+            </button>
+          </form>
+        </>
+      ) : (
+        <p>Open over HTTPS or localhost to use a one-time credential.</p>
+      )}
+      <button className="row" onClick={() => show("import")}>
+        Import a CSV instead <CloudUpload />
+      </button>
+      <button className="row" onClick={() => show("sources")}>
+        Server setup <Database />
+      </button>
+    </>
+  );
+}
+function App() {
+  const [profiles, setProfiles] = useState(demos),
+    [active, setActive] = useState(demos[0]),
+    [page, setPage] = useState("Overview"),
+    [days, setDays] = useState(30),
+    [stack, setStack] = useState([]),
+    [menu, setMenu] = useState(false),
+    [link, setLink] = useState(""),
+    [pending, setPending] = useState(false),
+    [error, setError] = useState(""),
+    [configured, setConfigured] = useState(null),
+    [pairs, setPairs] = useState(false);
+  const input = useRef(),
+    request = useRef();
+  const { metric, posts, platform, source } = active;
+  const video = ["YouTube", "TikTok"].includes(platform);
+  const times = posts.filter((p) => p.date).map(dated);
+  const end =
+      (Math.floor((times.length ? Math.max(...times) : Date.now()) / day) + 1) *
+      day,
+    start = days
+      ? end - days * day
+      : Math.floor(Math.min(...times, end - day) / day) * day;
+  const rows = useMemo(() => range(posts, days, end), [posts, days, end]);
+  const previous = days ? range(posts, days, end - days * day) : [];
+  const words = useMemo(() => associations(rows), [rows]);
+  const phrases = useMemo(
+    () => (pairs && page === "Word analysis" ? associations(rows, true) : []),
+    [rows, pairs, page],
+  );
+  const s = summarize(rows),
+    modal = stack.at(-1);
+  useEffect(() => {
+    fetch("/api/sources")
+      .then((r) => r.json())
+      .then(setConfigured)
+      .catch(() => setConfigured(null));
+  }, []);
+  function show(type, props = {}) {
+    setMenu(false);
+    setStack((old) => [...old, { type, ...props }]);
+  }
+  function close() {
+    setStack([]);
+  }
+  function go(name) {
+    setPage(name);
+    setMenu(false);
+    setPairs(false);
+    close();
+    window.scrollTo(0, 0);
+  }
+  function cancel() {
+    request.current?.abort();
+    setPending(false);
+    setError("");
+  }
+  function switchTo(p) {
+    cancel();
+    setActive(p);
+    setDays(p.source === "Sample" ? 30 : 0);
+    setLink("");
+    go("Overview");
+  }
+  function add() {
+    setMenu(false);
+    close();
+    input.current.focus();
+    input.current.select();
+  }
+  function done(p) {
+    setProfiles((old) => [
+      p,
+      ...old.filter(
+        (x) =>
+          x.source !== "API" ||
+          p.source !== "API" ||
+          x.platform !== p.platform ||
+          x.handle !== p.handle,
+      ),
+    ]);
+    switchTo(p);
+  }
+  async function analyze(e, credentials) {
+    e.preventDefault();
+    if (!link.trim()) {
+      setError("Paste a social profile link to begin.");
+      input.current.focus();
+      return;
+    }
+    cancel();
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    try {
+      const target = profile(link.trim());
+      if (
+        !credentials &&
+        configured &&
+        !configured.includes(target.platform) &&
+        target.kind !== "in" &&
+        sources[target.platform][0]
+      ) {
+        show("connect", target);
+        return;
+      }
+      close();
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: link.trim(), credentials }),
+        signal: controller.signal,
+      });
+      const data = await res.json();
+      if (!res.ok) throw Error(data.error);
+      done(data);
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e.message);
+    } finally {
+      if (request.current === controller) setPending(false);
+    }
+  }
+  const info = () => show("method"),
+    open = (p) => show("post", { p }),
+    openWord = (w, pairs) => show("word", { w, pairs });
+  const context = {
+    rows,
+    metric,
+    video,
+    go,
+    open,
+    source: source + " · " + platform + " · " + active.name,
+  };
+  const dates = [
+    [30, "Last 30 days"],
+    [90, "Last 90 days"],
+    [365, "Last 365 days"],
+    [0, "All time"],
+  ];
+  return (
+    <>
+      <Sidebar
+        {...{ page, go, profiles, active, switchTo, add, show, menu }}
+        close={() => setMenu(false)}
+      />
+      <main>
+        <header>
+          <button
+            className="icon hamburger"
+            aria-label="Navigation"
+            onClick={() => setMenu(true)}
+          >
+            <Menu />
+          </button>
+          <form onSubmit={analyze}>
+            <label className="url">
+              <Link2 size={19} />
+              <input
+                ref={input}
+                aria-label="Profile URL"
+                placeholder="Paste a social profile URL..."
+                value={link}
+                onChange={(e) => {
+                  cancel();
+                  setLink(e.target.value);
+                }}
+              />
+            </label>
+            <button className="btn primary" disabled={pending}>
+              {pending ? (
+                <>
+                  <LoaderCircle className="spin" size={17} />
+                  Analyzing
+                </>
+              ) : (
+                <>
+                  Analyze <ArrowRight size={17} />
+                </>
+              )}
+            </button>
+          </form>
+          <button
+            aria-label="Import CSV"
+            className="btn import"
+            onClick={() => show("import")}
+          >
+            <CloudUpload size={18} />
+            <span>Import CSV</span>
+          </button>
+          <button
+            className="icon help"
+            aria-label="Help"
+            onClick={() => show("help")}
+          >
+            <CircleHelp size={21} />
+          </button>
+        </header>
+        <div className="workspace">
+          {error && (
+            <div className="notice" role="alert">
+              <span>{error}</span>
+              <button className="link" onClick={() => show("sources")}>
+                Data sources
+              </button>
+              <button
+                className="icon"
+                onClick={() => setError("")}
+                aria-label="Dismiss"
+              >
+                <X size={17} />
+              </button>
+            </div>
+          )}
+          <div className="profileHead">
+            <Avatar user={active} />
+            <div className="identity">
+              <div>
+                <h1>{active.name}</h1>
+                <button
+                  onClick={() => show("about")}
+                  className={"badge " + source}
+                >
+                  {source === "Sample"
+                    ? "Sample data"
+                    : source === "API"
+                      ? "API snapshot"
+                      : "CSV import"}
+                </button>
+              </div>
+              <div className="meta">
+                <Brand name={platform} />
+                {platform}
+                {active.handle && (
+                  <>
+                    <i />@{active.handle}
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="actions">
+              {!!times.length && (
+                <Select
+                  label="Date range"
+                  icon={CalendarDays}
+                  items={dates}
+                  value={days}
+                  onChange={setDays}
+                />
+              )}
+              <button
+                className="btn"
+                disabled={!rows.length}
+                onClick={() => show("export")}
+              >
+                <Download size={16} /> Export
+              </button>
+            </div>
+          </div>
+          <div
+            className="sections"
+            key={profiles.indexOf(active) + "-" + days + "-" + page}
+          >
+            {source !== "Sample" && (
+              <div className="coverage">
+                {fmt(rows.length)} of {fmt(posts.length)} posts · {s.n} with{" "}
+                {metric.toLowerCase()}
+                {metric !== "Likes" && (
+                  <> · {s.complete} with complete engagement data</>
+                )}{" "}
+                {times.length > 0 && <> · Through {date(end - 1, true)}</>}
+                <button className="link" onClick={() => show("about")}>
+                  Details
+                </button>
+              </div>
+            )}
+            {page === "Overview" && (
+              <>
+                <Kpis {...context} previous={previous} />
+                <div className="visuals">
+                  <Trend {...context} start={start} end={end} info={info} />
+                  <TopWords {...{ words, metric, go, info }} open={openWord} />
+                </div>
+                <Content {...context} short />
+              </>
+            )}
+            {page === "Content" && <Content {...context} />}
+            {page === "Word analysis" && (
+              <Words
+                {...context}
+                words={pairs ? phrases : words}
+                {...{ pairs, setPairs, info }}
+                open={openWord}
+              />
+            )}
+            {page === "Posting patterns" && <Patterns {...context} />}
+          </div>
+          <footer>
+            Current {metric.toLowerCase()} grouped by publish date · UTC{" "}
+            <button className="link" onClick={info}>
+              Methodology
+            </button>
+          </footer>
+        </div>
+      </main>
+      {modal && (
+        <Modal
+          key={stack.length}
+          close={close}
+          back={stack.length > 1 ? () => setStack(stack.slice(0, -1)) : null}
+        >
+          {modal.type === "connect" && (
+            <Connect platform={modal.platform} {...{ analyze, show }} />
+          )}
+          {modal.type === "import" && <Import link={link} done={done} />}
+          {modal.type === "method" && <Method />}
+          {modal.type === "word" && (
+            <WordDetail {...modal} {...{ rows, metric, open }} />
+          )}
+          {modal.type === "post" && (
+            <PostDetail
+              {...modal}
+              metric={metric}
+              words={new Map(words.map((w) => [w.term, w]))}
+              open={openWord}
+            />
+          )}
+          {modal.type === "about" && (
+            <>
+              <h2>About this report</h2>
+              <p>
+                {active.name} · {platform} · {source}
+              </p>
+              <p>
+                {source === "Sample"
+                  ? "Fictional profile with simulated post metrics. Paste a link or import a CSV to analyze real content."
+                  : source === "API"
+                    ? sources[platform][1] +
+                      " Retrieved " +
+                      new Date(active.retrieved).toUTCString()
+                    : "Local CSV. " + active.skipped + " total rows skipped."}
+              </p>
+              <p>
+                {rows.length} posts in selection. {s.n} with{" "}
+                {metric.toLowerCase()},{" "}
+                {
+                  rows.filter((p) => p.views != null && tokens(p.title).length)
+                    .length
+                }{" "}
+                with usable text and counts. {posts.length - times.length}{" "}
+                undated posts are shown only in All time. Profiles are kept in
+                memory until you refresh.
+              </p>
+              {source !== "Sample" && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    setProfiles(profiles.filter((p) => p !== active));
+                    switchTo(demos[0]);
+                  }}
+                >
+                  <Trash2 size={16} />
+                  Remove report
+                </button>
+              )}
+            </>
+          )}
+          {modal.type === "export" && (
+            <>
+              <h2>Export report</h2>
+              <p>
+                {active.name} · {source} · {fmt(rows.length)} posts · {metric}
+              </p>
+              <button
+                className="row"
+                onClick={() => postExport(rows, metric, context.source)}
+              >
+                Content and metrics <Download />
+              </button>
+              {[false, true].map((pair) => (
+                <button
+                  key={String(pair)}
+                  className="row"
+                  disabled={
+                    pair
+                      ? !rows.some(
+                          (p) => p.views != null && tokens(p.title).length >= 2,
+                        )
+                      : !words.length
+                  }
+                  onClick={() =>
+                    wordExport(
+                      pair ? associations(rows, true) : words,
+                      metric,
+                      context.source,
+                      pair,
+                    )
+                  }
+                >
+                  {pair ? "Two-word phrases" : "Word analysis"} <Download />
+                </button>
+              ))}
+              <p>
+                Each download is a CSV for the selected period. Lift and
+                interval bounds are percentages.
+              </p>
+            </>
+          )}
+          {modal.type === "help" && (
+            <>
+              <h2>Analyze a profile</h2>
+              <p>
+                Paste a channel or profile URL into the top bar and choose
+                Analyze. You can also import a post-level CSV. Sample data is
+                fictional and never mixed with your reports.
+              </p>
+              <button
+                className="btn primary"
+                onClick={() => {
+                  setLink("https://bsky.app/profile/bsky.app");
+                  add();
+                }}
+              >
+                Try a public Bluesky link <ArrowRight size={16} />
+              </button>
+              <h3>Explore your data</h3>
+              <p>
+                Choose a date range, select a word to inspect both groups, or
+                select a post to explore its title. Export any selection as CSV.
+                Save your work before refreshing.
+              </p>
+              <button className="row" onClick={() => show("sources")}>
+                Supported platforms <ArrowRight />
+              </button>
+              <button className="row" onClick={info}>
+                How the numbers work <ArrowRight />
+              </button>
+            </>
+          )}
+          {modal.type === "sources" && (
+            <>
+              <h2>Data sources</h2>
+              <p>
+                All platforms support local CSV imports. When analyzing a link,
+                you can provide one-time API credentials. For persistent access,
+                configure the server. Set the listed variables in a private .env
+                file and restart the server. Configured credentials may still
+                need permissions.
+              </p>
+              {Object.entries(sources).map(([name, [keys, desc]]) => (
+                <div className="source" key={name}>
+                  <strong>
+                    <Brand name={name} />
+                    {name}
+                  </strong>
+                  <small>
+                    {!configured
+                      ? "Unknown"
+                      : configured.includes(name)
+                        ? keys
+                          ? "Configured"
+                          : "Public"
+                        : "Key required"}
+                  </small>
+                  <p>{desc}</p>
+                  {keys && <code>{keys}</code>}
+                </div>
+              ))}
+              <button className="btn" onClick={() => show("import")}>
+                Import CSV
+              </button>
+            </>
+          )}
+        </Modal>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")).render(<App />);
