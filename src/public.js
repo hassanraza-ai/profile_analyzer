@@ -2,9 +2,11 @@
 // Parse an inert document only. Never inject remote markup into the application.
 import { parseHTML } from "linkedom";
 import { profile } from "./profiles.js";
+import { load, checkAbort, failure } from "./public-request.js";
+import { recentX } from "./x-recovery.js";
 
 export const publicSources = {
-  X: "Public posts from Teapawt or X via Jina Reader. Counts may be incomplete. FxTwitter provides account totals when available.",
+  X: "X timelines from Teapawt or X via Jina Reader. If unavailable, Teapawt can supply recent posts directly. FxTwitter supplies public totals and post counts. VxTwitter supplies likes and replies when views are unavailable.",
   LinkedIn:
     "Personal profiles and companies. Public posts and article headlines use reactions. Impressions are private.",
   YouTube:
@@ -283,7 +285,7 @@ async function publicTimeline(target, signal, suffix = "") {
       encodeURIComponent(target.id) +
       suffix,
     signal,
-    true,
+    { html: true, timeout: suffix ? 20000 : 12000 },
   );
   return parsePublic(target, data);
 }
@@ -299,7 +301,7 @@ export async function moreX(report, signal, replies = false) {
     signal,
     replies ? "/with_replies" : "?cursor=" + report.cursor,
   );
-  signal.throwIfAborted();
+  checkAbort(signal);
   if (!page.archive || !page.posts.length)
     throw Error("No additional public posts were returned. Try again later.");
   const existing = new Set(report.posts.map((p) => p.id));
@@ -518,21 +520,6 @@ export function parsePublic(target, html) {
   r.posts = [...new Map(r.posts.map((p) => [p.id, p])).values()].slice(0, 100);
   return r;
 }
-async function load(url, signal, html = false) {
-  const res = await fetch(url, {
-    credentials: "omit",
-    referrerPolicy: "no-referrer",
-    signal: AbortSignal.any([
-      signal,
-      AbortSignal.timeout(html ? 30000 : 10000),
-    ]),
-    headers: html ? { "X-Return-Format": "html" } : {},
-  });
-  if (!res.ok) throw Error("Public source returned " + res.status);
-  if (+res.headers.get("content-length") > 9000000)
-    throw Error("Response too large");
-  return html ? res.text() : res.json();
-}
 async function bluesky(target, signal) {
   const { feed } = await load(
     "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=" +
@@ -563,39 +550,83 @@ async function bluesky(target, signal) {
   }
   return r;
 }
-export async function publicReport(target, signal) {
+function asRecentReport(target, feed, issues) {
+  const r = parsePublic(target, "");
+  const metric =
+    feed.posts.some((p) => p.views != null) ||
+    !feed.posts.some((p) => p.likes != null)
+      ? "Views"
+      : "Likes";
+  const posts = feed.posts.map((p) =>
+    record(
+      p.id,
+      p.title,
+      postDate(p.id),
+      metric === "Views" ? p.views : p.likes,
+      p.likes,
+      p.comments,
+      r.url + "/status/" + p.id,
+    ),
+  );
+  return { ...r, ...feed, metric, posts, issues, recent: true };
+}
+
+export async function publicReport(target, signal, progress = () => {}) {
   const url = canonical(target);
+  const issues = [];
   let r;
   if (target.platform === "Bluesky") {
     r = await bluesky(target, signal);
   } else {
-    let timeline;
+    let timeline,
+      recent,
+      readerDown = false;
     if (target.platform === "X") {
-      timeline = await publicTimeline(
-        target,
-        AbortSignal.any([signal, AbortSignal.timeout(14000)]),
-      ).catch(() => null);
-      signal.throwIfAborted();
-      if (timeline?.posts.length && timeline.posts.some((p) => p.views != null))
-        return timeline;
+      progress("Reading the public X timeline…");
+      try {
+        timeline = await publicTimeline(target, signal);
+        if (timeline.posts.some((p) => p.views != null)) return timeline;
+        issues.push("The timeline returned no posts with views.");
+      } catch (e) {
+        checkAbort(signal);
+        readerDown = !e.status || e.status === 429;
+        issues.push("Timeline via Jina Reader: " + failure(e) + ".");
+      }
+      progress("The timeline had no counts. Checking recent posts directly…");
+      const feed = await recentX(target.id, signal, issues, progress);
+      if (feed) {
+        recent = asRecentReport(target, feed, issues);
+        if (readerDown || recent.posts.some((p) => p.views != null))
+          return recent;
+      }
+      progress("Checking the profile for other public data…");
     }
     const [page, account] = await Promise.allSettled([
-      load("https://r.jina.ai/" + url, signal, true).then((html) =>
-        parsePublic(target, html),
-      ),
-      target.platform === "X"
+      readerDown
+        ? null
+        : load("https://r.jina.ai/" + url, signal, {
+            html: true,
+            timeout: target.platform === "X" ? 8000 : 30000,
+          }).then((html) => parsePublic(target, html)),
+      target.platform === "X" && !recent
         ? load(
             "https://api.fxtwitter.com/" + encodeURIComponent(target.id),
             signal,
+            { timeout: 5500 },
           )
         : null,
     ]);
-    signal.throwIfAborted();
-    r = page.value?.posts.length
+    checkAbort(signal);
+    r = page.value?.posts.some((p) => p.views != null)
       ? page.value
-      : timeline?.archive
+      : timeline?.posts.length
         ? timeline
-        : page.value || parsePublic(target, "");
+        : recent ||
+          (page.value?.posts.length
+            ? page.value
+            : timeline?.archive
+              ? timeline
+              : page.value || parsePublic(target, ""));
     const u = account.value?.user;
     if (u && same(u.screen_name, target.id) && !u.protected) {
       r.name = u.name || u.screen_name;
@@ -641,7 +672,8 @@ export async function publicReport(target, signal) {
       }
     }
   }
-  signal.throwIfAborted();
+  checkAbort(signal);
+  if (issues.length) r.issues = issues;
   if (
     !r.posts.length &&
     (!r.name || (!r.bio && !Object.values(r.stats).some((x) => x != null)))
@@ -649,7 +681,10 @@ export async function publicReport(target, signal) {
     throw Error(
       "No public data was returned for this " +
         target.platform +
-        " profile. Check the link or retry later. The platform may require sign-in or limit public access.",
+        " profile. " +
+        (issues.length
+          ? issues.join(" ")
+          : "Check the link or retry later. The platform may require sign-in or limit public access."),
     );
   r.name = r.name || target.id;
   return r;

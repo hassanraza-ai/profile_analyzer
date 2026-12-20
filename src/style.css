@@ -1315,3 +1315,26 @@ privacy-settings {
     padding: 0 8px;
   }
 }
+
+.recovery {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  margin-top: 16px;
+}
+.recovery details {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.recovery summary {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.recovery .btn {
+  flex-shrink: 0;
+}

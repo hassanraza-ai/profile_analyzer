@@ -376,6 +376,7 @@ function App() {
     [link, setLink] = useState(""),
     [pending, setPending] = useState(false),
     [error, setError] = useState(""),
+    [progress, setProgress] = useState(""),
     [configured, setConfigured] = useState(null),
     [pairs, setPairs] = useState(false);
   const input = useRef(),
@@ -422,6 +423,7 @@ function App() {
   }
   function cancel() {
     request.current?.abort();
+    setProgress("");
     setPending(false);
     setError("");
   }
@@ -470,9 +472,9 @@ function App() {
       if (request.current === controller) setPending(false);
     }
   }
-  async function analyze(e) {
-    e.preventDefault();
-    if (!link.trim()) {
+  async function analyze(e, address = link.trim(), retry = false) {
+    e?.preventDefault();
+    if (!address) {
       setError("Paste a social profile link to begin.");
       input.current.focus();
       return;
@@ -482,7 +484,7 @@ function App() {
     request.current = controller;
     setPending(true);
     try {
-      const target = profile(link.trim());
+      const target = profile(address);
       close();
       protect();
       let data;
@@ -496,15 +498,32 @@ function App() {
           const res = await fetch("/api/analyze", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: link.trim() }),
+            body: JSON.stringify({ url: address }),
             signal: controller.signal,
           });
           if (res.ok) data = await res.json();
         } catch {
-          controller.signal.throwIfAborted();
+          if (controller.signal.aborted) return;
         }
       }
-      if (!data) data = await publicReport(target, controller.signal);
+      if (!data)
+        data = await publicReport(target, controller.signal, (message) => {
+          if (!controller.signal.aborted) setProgress(message);
+        });
+      if (
+        retry &&
+        active.posts.length &&
+        (!data.posts.length ||
+          (active.posts.some((p) => p.views != null) &&
+            (!data.posts.some((p) => p.views != null) ||
+              (active.metric === "Views" && data.metric !== "Views"))))
+      ) {
+        setError(
+          "The timeline is still unavailable. Your previous report is unchanged. " +
+            (data.issues || []).join(" "),
+        );
+        return;
+      }
       if (!controller.signal.aborted) done(data);
     } catch (e) {
       if (!controller.signal.aborted)
@@ -605,7 +624,10 @@ function App() {
         <div className="workspace">
           {pending && (
             <div role="status" className="notice busy">
-              <span>Reading public data… This can take up to a minute.</span>
+              <span>
+                {progress ||
+                  "Reading public data… This can take up to a minute."}
+              </span>
               <button className="link" onClick={cancel}>
                 Cancel
               </button>
@@ -690,8 +712,9 @@ function App() {
             className="sections"
             key={profiles.indexOf(active) + "-" + days + "-" + page}
           >
-            {source === "Public" && page === "Overview" && (
+            {source === "Public" && (page === "Overview" || !posts.length) && (
               <Snapshot
+                retry={() => analyze(null, active.url, true)}
                 loadPosts={loadPosts}
                 pending={pending}
                 report={active}
@@ -744,7 +767,7 @@ function App() {
                 <Content {...context} short />
               </>
             )}
-            {page === "Content" && <Content {...context} />}
+            {page === "Content" && posts.length > 0 && <Content {...context} />}
             {page === "Word analysis" && s.n > 0 && (
               <Words
                 {...context}
@@ -753,7 +776,9 @@ function App() {
                 open={openWord}
               />
             )}
-            {page === "Posting patterns" && <Patterns {...context} />}
+            {page === "Posting patterns" && posts.length > 0 && (
+              <Patterns {...context} />
+            )}
           </div>
           <footer>
             {source === "Public"
@@ -912,10 +937,13 @@ function App() {
                 Paste a public profile URL. Your browser sends the canonical
                 profile address or handle to public data providers. Jina Reader
                 retrieves public pages, including Teapawt for X timelines.
-                Loading earlier posts also sends a page cursor. FxTwitter
-                supplies X account totals, Microlink can provide LinkedIn and X
-                metadata and Bluesky serves its own feed. These providers can
-                receive your IP address and may cache results.
+                Loading earlier posts also sends a page cursor. When the
+                timeline is unavailable, the browser requests recent posts
+                directly from Teapawt and sends their public post IDs and handle
+                to FxTwitter or VxTwitter for counts. FxTwitter also supplies X
+                account totals. Microlink can provide LinkedIn and X metadata
+                and Bluesky serves its own feed. These providers can receive
+                your IP address and may cache results.
               </p>
               <p>
                 Profiles may expose only a subset of posts or a summary. No

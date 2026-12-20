@@ -1,8 +1,8 @@
 import React from "react";
 import { tokens, terms, common } from "./stats.js";
 import { fmt } from "./charts.jsx";
-import { ExternalLink } from "lucide-react";
-export function Snapshot({ report: r, about, pending, loadPosts }) {
+import { ExternalLink, RefreshCw } from "lucide-react";
+export function Snapshot({ report: r, about, pending, loadPosts, retry }) {
   const stats = Object.entries(r.stats).filter(([, v]) => v != null);
   const measured = r.posts.filter((p) => p.views != null).length;
   return (
@@ -37,7 +37,9 @@ export function Snapshot({ report: r, about, pending, loadPosts }) {
       )}
       <p>
         {!r.posts.length
-          ? "No individual posts were available. Performance comparisons require posts with public counts."
+          ? r.platform === "X"
+            ? "Only the profile details were available. No posts were returned, so there are no view counts to analyze."
+            : "No individual posts were available. Performance comparisons require posts with public counts."
           : !measured
             ? "The public page provides text without performance counts. Word frequencies are available below."
             : "Only publicly visible posts are included. " +
@@ -48,15 +50,42 @@ export function Snapshot({ report: r, about, pending, loadPosts }) {
                       ? "Includes the account’s recent replies. "
                       : "Excludes the replies feed. ") +
                     "Dates come from post IDs. Blank counts are unknown."
-                  : r.platform === "YouTube"
-                    ? "View counts are rounded. Relative ages are excluded from date analysis."
-                    : r.platform === "X"
-                      ? "The feed can include pinned and popular posts. Publication times are derived from post IDs when needed."
-                      : "")}{" "}
+                  : r.recent
+                    ? "The main timeline was unavailable. This smaller sample uses " +
+                      r.metric.toLowerCase() +
+                      " from individual posts. " +
+                      (r.metric === "Likes"
+                        ? "View counts were unavailable. "
+                        : "") +
+                      "Counts may be cached."
+                    : r.platform === "YouTube"
+                      ? "View counts are rounded. Relative ages are excluded from date analysis."
+                      : r.platform === "X"
+                        ? "The feed can include pinned and popular posts. Publication times are derived from post IDs when needed."
+                        : "")}{" "}
         <button className="link inline" onClick={about}>
           {r.via} · Details
         </button>
       </p>
+      {r.platform === "X" && (r.issues?.length > 0 || !measured) && (
+        <div className="recovery">
+          {!!r.issues?.length && (
+            <details open={!measured}>
+              <summary>Why is this report limited?</summary>
+              <p>{r.issues.join(" ")}</p>
+            </details>
+          )}
+          <button
+            type="button"
+            className="btn"
+            onClick={retry}
+            disabled={pending}
+          >
+            <RefreshCw size={15} />
+            Retry timeline
+          </button>
+        </div>
+      )}
       {r.archive &&
         r.posts.length < 500 &&
         (r.cursor || !r.includesReplies) && (
