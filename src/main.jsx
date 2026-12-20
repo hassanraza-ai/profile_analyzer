@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Appearance } from "./appearance.jsx";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/inter";
 import "./style.css";
 import {
   Activity,
+  Palette,
   ArrowRight,
   BookOpen,
   CalendarDays,
@@ -28,7 +30,7 @@ import { sources, profile } from "./profiles.js";
 import { range, day, dated, associations, summarize, tokens } from "./stats.js";
 import { download, parseCSV } from "./csv.js";
 import { Snapshot, Frequency, Distribution } from "./summary.jsx";
-import { publicSources, publicReport } from "./public.js";
+import { publicSources, publicReport, moreX } from "./public.js";
 import { demos } from "./demo.js";
 import { date, fmt, Kpis, Trend, Select } from "./charts.jsx";
 import {
@@ -108,7 +110,11 @@ function Sidebar({
       />
       <aside className={menu ? "visible" : ""}>
         <button className="logo" onClick={() => go("Overview")}>
-          <img src="./mark.svg" width="33" height="33" alt="" />
+          <span className="logoMark" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
           Profile Analyzer
         </button>
         <nav>
@@ -146,6 +152,10 @@ function Sidebar({
           ))}
         </nav>
         <nav className="foot">
+          <button className="navitem" onClick={() => show("appearance")}>
+            <Palette />
+            Appearance
+          </button>
           <button className="navitem" onClick={() => show("sources")}>
             <Database />
             Data sources
@@ -258,7 +268,7 @@ function Import({ link, done }) {
       </label>
       {pending && (
         <div role="status" className="notice busy">
-          <span>Reading public data… This can take up to 40 seconds.</span>
+          <span>Reading public data… This can take up to a minute.</span>
           <button className="link" onClick={cancel}>
             Cancel
           </button>
@@ -442,6 +452,24 @@ function App() {
     ]);
     switchTo(p);
   }
+  async function loadPosts(replies) {
+    cancel();
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    try {
+      const next = await moreX(active, controller.signal, replies);
+      if (!controller.signal.aborted) done(next);
+    } catch (e) {
+      if (!controller.signal.aborted)
+        setError(
+          "Couldn't load more posts. The existing sample is unchanged. " +
+            e.message,
+        );
+    } finally {
+      if (request.current === controller) setPending(false);
+    }
+  }
   async function analyze(e) {
     e.preventDefault();
     if (!link.trim()) {
@@ -559,6 +587,14 @@ function App() {
             <span>Import CSV</span>
           </button>
           <button
+            className="icon palette"
+            title="Appearance"
+            aria-label="Theme and colors"
+            onClick={() => show("appearance")}
+          >
+            <Palette size={21} />
+          </button>
+          <button
             className="icon help"
             aria-label="Help"
             onClick={() => show("help")}
@@ -569,7 +605,7 @@ function App() {
         <div className="workspace">
           {pending && (
             <div role="status" className="notice busy">
-              <span>Reading public data… This can take up to 40 seconds.</span>
+              <span>Reading public data… This can take up to a minute.</span>
               <button className="link" onClick={cancel}>
                 Cancel
               </button>
@@ -655,7 +691,12 @@ function App() {
             key={profiles.indexOf(active) + "-" + days + "-" + page}
           >
             {source === "Public" && page === "Overview" && (
-              <Snapshot report={active} about={() => show("about")} />
+              <Snapshot
+                loadPosts={loadPosts}
+                pending={pending}
+                report={active}
+                about={() => show("about")}
+              />
             )}
             {source !== "Sample" && posts.length > 0 && (
               <div className="coverage">
@@ -733,6 +774,7 @@ function App() {
           back={stack.length > 1 ? () => setStack(stack.slice(0, -1)) : null}
         >
           {modal.type === "import" && <Import link={link} done={done} />}
+          {modal.type === "appearance" && <Appearance close={close} />}
           {modal.type === "method" && <Method />}
           {modal.type === "word" && (
             <WordDetail {...modal} {...{ rows, metric, open }} />
@@ -867,9 +909,10 @@ function App() {
             <>
               <h2>Data sources</h2>
               <p>
-                Paste a public profile URL. Your browser sends only the
-                canonical profile address or handle to the public data
-                providers. Jina Reader retrieves public pages. FxTwitter
+                Paste a public profile URL. Your browser sends the canonical
+                profile address or handle to public data providers. Jina Reader
+                retrieves public pages, including Teapawt for X timelines.
+                Loading earlier posts also sends a page cursor. FxTwitter
                 supplies X account totals, Microlink can provide LinkedIn and X
                 metadata and Bluesky serves its own feed. These providers can
                 receive your IP address and may cache results.

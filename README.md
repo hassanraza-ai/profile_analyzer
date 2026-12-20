@@ -22,9 +22,15 @@ The static app normalizes recognized links, removes tracking parameters and quer
 | TikTok | Public account totals and any video metrics present in the profile snapshot. |
 | Bluesky | Public feed using likes. Replies and reposts are filtered out. |
 
-### Privacy and traffic measurement
+On supported X reports, **Load older posts** extends the sample. **Include recent replies** adds a page from the account’s replies feed. Both controls filter to the requested author and remove duplicate post IDs. Quoted text and reposts are excluded. Blank counts are treated as missing.
 
-Public lookups share the normalized profile address or handle with [Jina Reader](https://jina.ai/reader/), [FxTwitter](https://github.com/FixTweet/FxTwitter) for X account metadata, [Microlink](https://microlink.io/) for fallback X and LinkedIn metadata, or the Bluesky public API. These providers see network information such as IP addresses and may cache content. The app does not forward sign-in cookies. Treat results as exploratory and respect each platform's terms.
+## Appearance
+
+Open the palette button or **Appearance** in the sidebar. Choose Light, Dark, Paper or System and combine it with Emerald, Ocean, Violet, Rose, Amber or Slate. System follows your device setting. Your browser stores the appearance preference locally. Select **Reset to default** to restore Light and Emerald.
+
+## Privacy and traffic measurement
+
+Public lookups share the normalized profile address or handle with [Jina Reader](https://jina.ai/reader/) (including the Teapawt public X timeline at www.xitter.cf and its pagination cursor), [FxTwitter](https://github.com/FixTweet/FxTwitter) for X account metadata, [Microlink](https://microlink.io/) for fallback X and LinkedIn metadata, or the Bluesky public API. These providers see network information such as IP addresses and may cache content. The app does not forward sign-in cookies. Treat results as exploratory and respect each platform's terms.
 
 On the production GitHub Pages path, the existing Google Analytics property runs in a separate frame reporting the canonical page. Microsoft Clarity starts with masked content and stops before input, imports or lookups. No profile URLs, post text or report values are included in custom analytics events. Use **Privacy & analytics** in the sidebar to manage your shared preference across the owner's GitHub Pages sites. Global Privacy Control and Do Not Track disable both tools. Neither tool runs on local builds.
 

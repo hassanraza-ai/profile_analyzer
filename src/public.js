@@ -4,7 +4,7 @@ import { parseHTML } from "linkedom";
 import { profile } from "./profiles.js";
 
 export const publicSources = {
-  X: "Public posts with views, likes and replies from Jina Reader. FxTwitter provides account totals when available.",
+  X: "Public posts from Teapawt or X via Jina Reader. Counts may be incomplete. FxTwitter provides account totals when available.",
   LinkedIn:
     "Personal profiles and companies. Public posts and article headlines use reactions. Impressions are private.",
   YouTube:
@@ -211,7 +211,116 @@ function linkedin(d, r) {
   }
   r.metric = "Reactions";
 }
+function postDate(id) {
+  if (!/^\d{15,20}$/.test(id)) return null;
+  const stamp = Number(BigInt(id) >> 22n) + 1288834974657;
+  return stamp <= Date.now() + 86400000 ? new Date(stamp).toISOString() : null;
+}
+// Public archive cards include other authors in quotes, reposts and thread context.
+// Only accept a matching profile header AND a matching outer status permalink.
+function archive(d, r) {
+  const handle = text(d.querySelector(".profile-card-username")).replace(
+    /^@/,
+    "",
+  );
+  if (!same(handle, r.handle)) return;
+  r.name = text(d.querySelector(".profile-card-fullname")) || handle;
+  r.bio = text(d.querySelector(".profile-bio"));
+  for (const [field, label] of [
+    ["followers", "Followers"],
+    ["following", "Following"],
+    ["posts", "Lifetime posts"],
+  ]) {
+    const node = d.querySelector(
+      ".profile-statlist ." + field + " .profile-stat-num",
+    );
+    const value = count(attr(node, "title") || text(node));
+    if (value != null) r.stats[label] = value;
+  }
+  const media = count(
+    attr(d.querySelector(".photo-rail-media-badge"), "title"),
+  );
+  if (media != null) r.stats["Media posts"] = media;
+  for (const card of d.querySelectorAll(".timeline-item")) {
+    const author = attr(card, "data-username");
+    if (author && !same(author, handle)) continue;
+    const href = attr(card.querySelector(":scope > a.tweet-link"), "href");
+    const m = href?.match(/^\/(\w+)\/status\/(\d{1,20})(?:#m)?$/);
+    if (!m || !same(m[1], handle) || card.querySelector(".retweet-header"))
+      continue;
+    const body = card.querySelector(":scope > .tweet-body > .tweet-content");
+    if (!body) continue;
+    for (const link of body.querySelectorAll('a[href^="http"]')) link.remove();
+    function stat(key) {
+      const icon = card.querySelector(
+        ":scope > .tweet-body > .tweet-stats .icon-" + key,
+      );
+      return count(text(icon?.closest(".tweet-stat")));
+    }
+    r.posts.push(
+      record(
+        m[2],
+        text(body),
+        postDate(m[2]),
+        stat("views"),
+        stat("heart"),
+        stat("comment"),
+        "https://x.com/" + handle + "/status/" + m[2],
+      ),
+    );
+  }
+  // Never fetch a supplied URL. Retain only a cursor for this exact profile.
+  for (const a of d.querySelectorAll(".show-more a")) {
+    const next = attr(a, "href")?.match(/^\/(\w+)\?cursor=([\w%.-]{1,600})$/);
+    if (next && same(next[1], handle)) r.cursor = next[2];
+  }
+  r.via = "Teapawt via Jina Reader";
+  r.archive = true;
+}
+async function publicTimeline(target, signal, suffix = "") {
+  const data = await load(
+    "https://r.jina.ai/https://www.xitter.cf/" +
+      encodeURIComponent(target.id) +
+      suffix,
+    signal,
+    true,
+  );
+  return parsePublic(target, data);
+}
+export async function moreX(report, signal, replies = false) {
+  if (
+    !report.archive ||
+    report.platform !== "X" ||
+    (!replies && !/^[\w%.-]{1,600}$/.test(report.cursor || ""))
+  )
+    throw Error("No more public posts available.");
+  const page = await publicTimeline(
+    { platform: "X", id: report.handle },
+    signal,
+    replies ? "/with_replies" : "?cursor=" + report.cursor,
+  );
+  signal.throwIfAborted();
+  if (!page.archive || !page.posts.length)
+    throw Error("No additional public posts were returned. Try again later.");
+  const existing = new Set(report.posts.map((p) => p.id));
+  const added = page.posts.filter((p) => !existing.has(p.id));
+  if (!added.length)
+    throw Error("This page has no new posts for this account.");
+  const posts = [...report.posts, ...added].slice(0, 500);
+  return {
+    ...report,
+    posts,
+    retrieved: page.retrieved,
+    includesReplies: replies || report.includesReplies,
+    cursor: replies
+      ? report.cursor
+      : page.cursor === report.cursor
+        ? null
+        : page.cursor,
+  };
+}
 function twitter(d, r) {
+  if (d.querySelector(".profile-card-username")) return archive(d, r);
   const title = d.title.match(/^(.+) \(@([\w]+)\) (?:\/|on) X$/i);
   if (title && same(title[2], r.handle)) {
     r.name = title[1];
@@ -248,12 +357,7 @@ function twitter(d, r) {
         )?.[1],
       );
     }
-    const timestamp = Number(BigInt(id) >> 22n) + 1288834974657;
-    const date =
-      attr(own("time")[0], "datetime") ||
-      (id.length >= 15 && timestamp <= Date.now() + 86400000
-        ? new Date(timestamp).toISOString()
-        : null);
+    const date = attr(own("time")[0], "datetime") || postDate(id);
     r.posts.push(
       record(
         id,
@@ -465,6 +569,16 @@ export async function publicReport(target, signal) {
   if (target.platform === "Bluesky") {
     r = await bluesky(target, signal);
   } else {
+    let timeline;
+    if (target.platform === "X") {
+      timeline = await publicTimeline(
+        target,
+        AbortSignal.any([signal, AbortSignal.timeout(14000)]),
+      ).catch(() => null);
+      signal.throwIfAborted();
+      if (timeline?.posts.length && timeline.posts.some((p) => p.views != null))
+        return timeline;
+    }
     const [page, account] = await Promise.allSettled([
       load("https://r.jina.ai/" + url, signal, true).then((html) =>
         parsePublic(target, html),
@@ -477,7 +591,11 @@ export async function publicReport(target, signal) {
         : null,
     ]);
     signal.throwIfAborted();
-    r = page.value || parsePublic(target, "");
+    r = page.value?.posts.length
+      ? page.value
+      : timeline?.archive
+        ? timeline
+        : page.value || parsePublic(target, "");
     const u = account.value?.user;
     if (u && same(u.screen_name, target.id) && !u.protected) {
       r.name = u.name || u.screen_name;
@@ -488,7 +606,8 @@ export async function publicReport(target, signal) {
         "Lifetime posts": number(u.tweets),
         "Media posts": number(u.media_count),
       };
-      r.via = r.posts.length ? "Jina Reader and FxTwitter" : "FxTwitter";
+      r.via =
+        r.posts.length || r.archive ? r.via + " and FxTwitter" : "FxTwitter";
     }
     if (
       ["X", "LinkedIn"].includes(target.platform) &&

@@ -2,7 +2,7 @@ import React from "react";
 import { tokens, terms, common } from "./stats.js";
 import { fmt } from "./charts.jsx";
 import { ExternalLink } from "lucide-react";
-export function Snapshot({ report: r, about }) {
+export function Snapshot({ report: r, about, pending, loadPosts }) {
   const stats = Object.entries(r.stats).filter(([, v]) => v != null);
   const measured = r.posts.filter((p) => p.views != null).length;
   return (
@@ -43,15 +43,44 @@ export function Snapshot({ report: r, about }) {
             : "Only publicly visible posts are included. " +
               (r.platform === "LinkedIn"
                 ? "Article headlines and post text are compared using reactions. Impressions are unavailable."
-                : r.platform === "YouTube"
-                  ? "View counts are rounded. Relative ages are excluded from date analysis."
-                  : r.platform === "X"
-                    ? "The feed can include pinned and popular posts. Publication times are derived from post IDs when needed."
-                    : "")}{" "}
+                : r.archive
+                  ? (r.includesReplies
+                      ? "Includes the account’s recent replies. "
+                      : "Excludes the replies feed. ") +
+                    "Dates come from post IDs. Blank counts are unknown."
+                  : r.platform === "YouTube"
+                    ? "View counts are rounded. Relative ages are excluded from date analysis."
+                    : r.platform === "X"
+                      ? "The feed can include pinned and popular posts. Publication times are derived from post IDs when needed."
+                      : "")}{" "}
         <button className="link inline" onClick={about}>
           {r.via} · Details
         </button>
       </p>
+      {r.archive &&
+        r.posts.length < 500 &&
+        (r.cursor || !r.includesReplies) && (
+          <div className="controls archiveActions">
+            {r.cursor && (
+              <button
+                className="btn"
+                disabled={pending}
+                onClick={() => loadPosts(false)}
+              >
+                Load older posts
+              </button>
+            )}
+            {!r.includesReplies && (
+              <button
+                className="btn"
+                disabled={pending}
+                onClick={() => loadPosts(true)}
+              >
+                Include recent replies
+              </button>
+            )}
+          </div>
+        )}
     </section>
   );
 }

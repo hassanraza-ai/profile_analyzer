@@ -129,7 +129,7 @@ export function Kpis({ rows, previous, metric, video }) {
           "Total " + metric.toLowerCase(),
           "total",
           likes ? Heart : Eye,
-          "#059b74",
+          "var(--plot)",
         ],
         ["Avg. " + metric.toLowerCase(), "avg", ChartNoAxesCombined, "#4384f6"],
         likes
@@ -326,8 +326,8 @@ export function Trend({ rows, metric, start, end, info }) {
             >
               <defs>
                 <linearGradient id="fill" x2="0" y2="1">
-                  <stop stopColor="#12b98a" stopOpacity=".27" />
-                  <stop offset="1" stopColor="#12b98a" stopOpacity=".015" />
+                  <stop stopColor="var(--plot)" stopOpacity=".27" />
+                  <stop offset="1" stopColor="var(--plot)" stopOpacity=".015" />
                 </linearGradient>
               </defs>
               {[0, 1, 2, 3, 4].map((i) => (
@@ -342,7 +342,7 @@ export function Trend({ rows, metric, start, end, info }) {
                   </text>
                   <path
                     d={"M" + left + " 0H" + right}
-                    stroke="#e4e8ea"
+                    stroke="var(--line)"
                     strokeDasharray={i ? "4 4" : ""}
                   />
                 </g>
@@ -364,22 +364,22 @@ export function Trend({ rows, metric, start, end, info }) {
               <path
                 d={path}
                 fill="none"
-                stroke="#00a378"
+                stroke="var(--plot)"
                 strokeWidth="2.8"
                 strokeLinejoin="round"
               />
               <path
                 d={"M" + x + " " + top + "V" + bottom}
-                stroke="#6abbab"
+                stroke="var(--plot)"
                 strokeDasharray="4 4"
               />
               <circle
                 cx={x}
                 cy={y}
                 r="5.8"
-                stroke="white"
+                stroke="var(--surface)"
                 strokeWidth="2.5"
-                fill="#00a378"
+                fill="var(--plot)"
               />
             </svg>
             {d && (

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parsePublic, publicReport } from "../src/public.js";
+import { moreX, parsePublic, publicReport } from "../src/public.js";
 import { profile } from "../src/profiles.js";
 
 const doc = (title, body) =>
@@ -141,4 +141,101 @@ test("summary fallback does not relabel unrelated account data", async (t) => {
     publicReport(profile("x.com/a"), new AbortController().signal),
     /No public data/,
   );
+});
+
+function timeline(cards, next = "/writer?cursor=token%3D") {
+  return doc(
+    "Timeline",
+    `<a class="profile-card-username">@writer</a>
+      <span class="profile-card-fullname">Writer</span>
+      ${cards}
+      <div class="show-more"><a href="${next}">Older</a></div>`,
+  );
+}
+function card(id, views = "1,234") {
+  return `<div class="timeline-item" data-username="writer">
+    <a class="tweet-link" href="/writer/status/${id}#m"></a>
+    <div class="tweet-body">
+      <div class="tweet-content">Original post <a href="https://example.org">link</a></div>
+      <div class="quote"><div class="tweet-content">Quoted words</div>
+        <div class="tweet-stats"><span class="tweet-stat"><i class="icon-views"></i>999</span></div>
+      </div>
+      <div class="tweet-stats">
+        <span class="tweet-stat"><i class="icon-views"></i>${views}</span>
+        <span class="tweet-stat"><i class="icon-heart"></i></span>
+        <span class="tweet-stat"><i class="icon-comment"></i>0</span>
+      </div>
+    </div>
+  </div>`;
+}
+test("X timeline matches the profile, author and link and counts only the outer post", () => {
+  const id = "1900000000000000000";
+  const html = timeline(
+    card(id) +
+      card(id) +
+      card("2", "") +
+      card("3").replace('data-username="writer"', 'data-username="other"') +
+      card("4").replace("/writer/", "/other/") +
+      card("5").replace('class="quote"', 'class="retweet-header"'),
+  );
+  const r = parsePublic(profile("http://x.com/Writer"), html);
+  assert.equal(r.posts.length, 2);
+  const post = r.posts[0];
+  assert.equal(post.id, id);
+  assert.equal(post.title, "Original post");
+  assert.equal(post.url, "https://x.com/writer/status/" + id);
+  assert.equal(post.views, 1234);
+  assert.equal(post.likes, null);
+  assert.equal(post.comments, 0);
+  assert.match(post.date, /^2025-03-/);
+  assert.equal(r.posts[1].views, null);
+  assert.equal(parsePublic(profile("x.com/another"), html).posts.length, 0);
+});
+test("X loads older posts and optional replies with no credentials or repeated posts", async (t) => {
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    urls.push(url);
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.headers.Authorization, undefined);
+    const cards = [card("1"), card("1") + card("2"), card("2") + card("3")];
+    return new Response(timeline(cards[urls.length - 1]));
+  });
+  const signal = new AbortController().signal;
+  const first = await publicReport(
+    profile("http://x.com/writer?s=secret"),
+    signal,
+  );
+  const older = await moreX(first, signal);
+  const replies = await moreX(older, signal, true);
+  const base = "https://r.jina.ai/https://www.xitter.cf/writer";
+  assert.deepEqual(urls, [
+    base,
+    base + "?cursor=token%3D",
+    base + "/with_replies",
+  ]);
+  assert.equal(first.posts.length, 1);
+  assert.equal(older.cursor, null);
+  assert.equal(replies.includesReplies, true);
+  assert.deepEqual(
+    replies.posts.map((p) => p.id),
+    ["1", "2", "3"],
+  );
+});
+test("X rejects unrelated cursors and empty pages without modifying the current report", async (t) => {
+  const signal = new AbortController().signal;
+  const target = profile("twitter.com/writer");
+  for (const link of [
+    "/other?cursor=a",
+    "https://example.org",
+    "/writer?cursor=x&extra=y",
+  ]) {
+    const r = parsePublic(target, timeline(card("1"), link));
+    assert.equal(r.cursor, undefined);
+    await assert.rejects(moreX(r, signal), /No more/);
+  }
+  const r = parsePublic(target, timeline(card("1")));
+  t.mock.method(globalThis, "fetch", async () => new Response(timeline("")));
+  await assert.rejects(moreX(r, signal), /No additional/);
+  assert.equal(r.posts.length, 1);
+  assert.equal(r.cursor, "token%3D");
 });
