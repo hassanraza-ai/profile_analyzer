@@ -11,7 +11,6 @@ import {
   splitTerm,
 } from "../src/stats.js";
 import { parseCSV } from "../src/csv.js";
-import { demos } from "../src/demo.js";
 
 test("Unicode words, URLs, repeated terms, and adjacent pairs", () => {
   assert.deepEqual(
@@ -129,6 +128,9 @@ test("rejects invalid data instead of counting missing as zero", () => {
   ])
     assert.throws(() => parseCSV(text));
 });
-test("sample reports identified separately", () => {
-  assert.ok(demos.every((d) => d.source === "Sample" && d.posts.length > 180));
+test("LinkedIn reaction imports stay distinct from likes and views", () => {
+  const r = parseCSV("Post text,Reactions,Comments\nNew,4,0\nOther,0,3");
+  assert.equal(r.metric, "Reactions");
+  assert.equal(r.posts[1].views, 0);
+  assert.equal(r.posts[0].comments, 0);
 });

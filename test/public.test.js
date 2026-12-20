@@ -94,28 +94,6 @@ test("regional LinkedIn profiles canonicalize without forwarding parameters", ()
   assert.equal(r.posts[0].views, null);
   assert.equal(r.url, "https://www.linkedin.com/company/brand/");
 });
-test("YouTube accepts approximate views and does not invent an exact date", () => {
-  const r = parsePublic(
-    profile("youtube.com/@brand"),
-    doc(
-      "Brand - YouTube",
-      '<div><h3><a href="/watch?v=abcdefghijk">A test</a></h3><span aria-label="1.2 million views">1.2M</span>3d ago</div>',
-    ),
-  );
-  assert.equal(r.posts[0].views, 1200000);
-  assert.equal(r.posts[0].date, null);
-});
-test("public profile summaries preserve account counts without synthetic posts", () => {
-  const r = parsePublic(
-    profile("facebook.com/abc"),
-    doc(
-      "ABC",
-      '<meta property="og:title" content="ABC"><meta property="og:description" content="ABC. 1,234 followers">',
-    ),
-  );
-  assert.equal(r.stats.Followers, "1,234");
-  assert.equal(r.posts.length, 0);
-});
 test("browser lookup needs no credentials, strips tracking fields and reports inaccessible profiles", async (t) => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, opts) => {
@@ -238,4 +216,79 @@ test("X rejects unrelated cursors and empty pages without modifying the current 
   await assert.rejects(moreX(r, signal), /No additional/);
   assert.equal(r.posts.length, 1);
   assert.equal(r.cursor, "token%3D");
+});
+
+test("LinkedIn counts only the outer activity and ignores quoted or reposted cards", () => {
+  const card = (author, id, body) => `<div class="profile-activity-card">
+   <a href="https://www.linkedin.com/in/${author}" data-tracking-control-name="publisher-author-card"></a>
+   <a href="https://www.linkedin.com/posts/${author}_text-activity-${id}-abc"></a>
+   <div class="see-more-text">Update ${id}</div>
+   ${body}
+ </div>`;
+  const other = card(
+    "someone",
+    2,
+    '<a data-num-reactions="1435" data-num-comments="83"></a>',
+  );
+  const html = doc(
+    "Writer | LinkedIn",
+    card(
+      "writer",
+      1,
+      other + '<a data-num-comments="0" data-num-reactions="5"></a>',
+    ) + other,
+  );
+  const r = parsePublic(profile(fakeUrl), html);
+  assert.equal(r.posts.length, 1);
+  assert.equal(r.posts[0].title, "Update 1");
+  assert.equal(r.posts[0].views, 5);
+  assert.equal(r.posts[0].comments, 0);
+  assert.equal(r.posts[0].date, null);
+});
+test("LinkedIn falls back to visible per-post counts when JSON-LD lacks metrics", () => {
+  const url = "https://www.linkedin.com/posts/writer_example-activity-100-abc";
+  const html = linked([
+    {
+      "@type": "DiscussionForumPosting",
+      url,
+      author: [{ url: fakeUrl }],
+      text: "Full post",
+      datePublished: "2025-01-01T00:00:00Z",
+    },
+  ]).replace(
+    "</body>",
+    `<div class="profile-activity-card"><a data-tracking-control-name="publisher-author-card" href="${fakeUrl}"></a><a href="${url}?trk=test"></a><div class="see-more-text">Preview</div><a data-num-reactions="256"></a></div></body>`,
+  );
+  const r = parsePublic(profile(fakeUrl), html);
+  assert.equal(r.posts.length, 1);
+  assert.equal(r.posts[0].title, "Full post");
+  assert.equal(r.posts[0].views, 256);
+  assert.equal(r.posts[0].comments, null);
+});
+test("LinkedIn summary after a rate limit explains missing posts and preserves the proper metric", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url) =>
+    url.includes("microlink")
+      ? Response.json({
+          data: {
+            url: fakeUrl,
+            title: "Writer | LinkedIn",
+            description: "Writer bio",
+          },
+        })
+      : new Response("", { status: 429 }),
+  );
+  const r = await publicReport(profile(fakeUrl), new AbortController().signal);
+  assert.equal(r.via, "Microlink");
+  assert.equal(r.posts.length, 0);
+  assert.equal(r.metric, "Reactions");
+  assert.match(r.issues.join(" "), /429/);
+});
+test("LinkedIn mismatched public profile contributes no activity", () => {
+  const html = doc(
+    "Unknown | LinkedIn",
+    '<link rel="canonical" href="https://www.linkedin.com/in/other"><meta property="og:description" content="Somebody else">',
+  );
+  const r = parsePublic(profile(fakeUrl), html);
+  assert.equal(r.name, null);
+  assert.equal(r.posts.length, 0);
 });

@@ -7,7 +7,6 @@ import {
   Eye,
   ChartNoAxesCombined,
   Heart,
-  Clapperboard,
   MessageCircle,
   Files,
 } from "lucide-react";
@@ -110,7 +109,7 @@ function Spark({ data }) {
     </svg>
   );
 }
-export function Kpis({ rows, previous, metric, video }) {
+export function Kpis({ rows, previous, metric }) {
   const stats = summarize(rows),
     before = summarize(previous),
     likes = ["Likes", "Reactions"].includes(metric);
@@ -142,12 +141,7 @@ export function Kpis({ rows, previous, metric, video }) {
                 ChartNoAxesCombined,
                 "#925bee",
               ],
-        [
-          video ? "Videos published" : "Posts published",
-          "count",
-          video ? Clapperboard : Files,
-          "#ef8b33",
-        ],
+        ["Posts published", "count", Files, "#ef8b33"],
       ].map(([label, key, Icon, color]) => {
         const delta =
           before[key] && stats[key] != null

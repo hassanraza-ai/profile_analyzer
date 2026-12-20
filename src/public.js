@@ -9,30 +9,12 @@ export const publicSources = {
   X: "X timelines from Teapawt or X via Jina Reader. If unavailable, Teapawt can supply recent posts directly. FxTwitter supplies public totals and post counts. VxTwitter supplies likes and replies when views are unavailable.",
   LinkedIn:
     "Personal profiles and companies. Public posts and article headlines use reactions. Impressions are private.",
-  YouTube:
-    "Visible videos and approximate view counts. Relative publication ages are not treated as exact dates.",
-  Instagram:
-    "Profile totals and any public grid captions. Engagement is often hidden.",
-  Facebook:
-    "Public Page totals when available. Facebook often limits post access for visitors.",
-  TikTok: "Profile totals and any public videos with visible metrics.",
-  Bluesky:
-    "Up to 100 public feed entries. Excludes reposts and replies. Uses likes.",
 };
 function canonical({ id, kind, platform }) {
   const name = encodeURIComponent(id);
   return {
     X: "https://x.com/" + name,
     LinkedIn: "https://www.linkedin.com/" + kind + "/" + name + "/",
-    Instagram: "https://www.instagram.com/" + name + "/",
-    Facebook: "https://www.facebook.com/" + name + "/",
-    TikTok: "https://www.tiktok.com/@" + name,
-    YouTube:
-      "https://www.youtube.com/" +
-      { id: "channel/", forHandle: "@", forUsername: "user/" }[kind] +
-      name +
-      "/videos",
-    Bluesky: "https://bsky.app/profile/" + name,
   }[platform];
 }
 const clean = (s) => s?.replace(/\s+/gu, " ").trim() || "";
@@ -112,8 +94,10 @@ function linkedin(d, r) {
   );
   const match = d.title?.match(/^(.+?)(?: - .*?)? \| LinkedIn$/);
   if (!who && !match) return;
-  if (!who && meta(d, "url") && !owner(meta(d, "url"))) return;
-  r.name = who?.name || match[1];
+  const canonicalURL =
+    meta(d, "url") || attr(d.querySelector('link[rel="canonical"]'), "href");
+  if (!who && canonicalURL && !owner(canonicalURL)) return;
+  r.name = who?.name || match?.[1] || r.handle;
   if (/sign in|not found|login|join linkedin/i.test(r.name)) {
     r.name = null;
     return;
@@ -122,46 +106,86 @@ function linkedin(d, r) {
   r.stats = summary(d);
   function interactions(n, type) {
     return number(
-      [n.interactionStatistic]
-        .flat()
-        .find((x) => x?.interactionType?.endsWith("/" + type + "Action"))
-        ?.userInteractionCount,
+      [n.interactionStatistic].flat().find((x) => {
+        const value = x?.interactionType?.["@type"] || x?.interactionType;
+        return (
+          typeof value === "string" &&
+          value.split("/").pop() === type + "Action"
+        );
+      })?.userInteractionCount,
     );
   }
   const followers = who && interactions(who, "Follow");
   if (followers != null) r.stats.Followers = followers;
+  // Nested LinkedIn cards can contain a quoted author and their own counters.
+  // Pair each outer post with only its own reactions and comments.
+  const selector =
+    ".main-article-card,.profile-activity-card,article.main-feed-activity-card";
   const cards = new Map();
-  for (const card of d.querySelectorAll(
-    ".main-article-card,.profile-activity-card,article.main-feed-activity-card",
-  )) {
+  const linkKey = (url) =>
+    url.match(/activity-(\d+)/)?.[1] || url.split("?")[0].replace(/\/$/, "");
+  const validLink = (url) =>
+    typeof url === "string" &&
+    /^https:\/\/(?:[\w-]+\.)?linkedin\.com\/(posts|pulse)\//.test(url);
+  for (const card of d.querySelectorAll(selector)) {
+    if (card.parentElement?.closest(selector)) continue;
+    const own = (sel) =>
+      [...card.querySelectorAll(sel)].find(
+        (node) => node.closest(selector) === card,
+      );
+    const isArticle = card.matches(".main-article-card");
+    const author = attr(
+      own(
+        'a[data-tracking-control-name="publisher-author-card"],a[data-tracking-control-name$="feed-actor-name"]',
+      ),
+      "href",
+    );
+    if (
+      !isArticle &&
+      (!owner(author) ||
+        own('[data-tracking-control-name$="feed-reaction-header"]'))
+    )
+      continue;
     const link = attr(
-      card.querySelector('a[href*="/pulse/"],a[href*="/posts/"]'),
+      own('a[href*="/posts/"],a[href*="/pulse/"]'),
       "href",
     )?.split("?")[0];
-    const id = attr(card, "data-activity-urn")?.split(":").pop();
-    const key = id || link;
-    if (!key) continue;
-    const comments = number(
-      attr(card.querySelector("[data-num-comments]"), "data-num-comments"),
-    );
-    cards.set(key, comments);
+    const urn = attr(card, "data-activity-urn")?.match(
+      /^urn:li:activity:(\d{18,20})$/,
+    )?.[1];
+    if (!urn && !validLink(link)) continue;
+    const key = urn || linkKey(link);
+    const counts = {
+      reactions: number(
+        attr(own("[data-num-reactions]"), "data-num-reactions"),
+      ),
+      comments: number(attr(own("[data-num-comments]"), "data-num-comments")),
+      title: isArticle
+        ? ""
+        : text(
+            own(
+              '[data-test-id="main-feed-activity-card__commentary"],.see-more-text',
+            ),
+          ),
+      url: urn
+        ? "https://www.linkedin.com/feed/update/urn:li:activity:" + urn + "/"
+        : link,
+      date: attr(own("time[datetime]"), "datetime"),
+    };
+    cards.set(key, counts);
   }
   for (const n of nodes) {
     if (
       !["SocialMediaPosting", "DiscussionForumPosting", "Article"].includes(
         n["@type"],
       ) ||
-      !owner(n.author?.url)
+      ![n.author].flat().some((author) => owner(author?.url))
     )
       continue;
-    const url = n.url || n.mainEntityOfPage;
-    if (
-      typeof url !== "string" ||
-      !/^https:\/\/(?:[\w-]+\.)?linkedin\.com\/(posts|pulse)\//.test(url)
-    )
-      continue;
-    const key = url.match(/activity-(\d+)/)?.[1] || url;
-    const reactions = interactions(n, "Like");
+    const url = n.url || n.mainEntityOfPage?.["@id"] || n.mainEntityOfPage;
+    if (!validLink(url)) continue;
+    const key = linkKey(url);
+    const reactions = interactions(n, "Like") ?? cards.get(key)?.reactions;
     const title = n["@type"] === "Article" ? n.headline : n.text || n.headline;
     if (!title) continue;
     r.posts.push(
@@ -171,45 +195,24 @@ function linkedin(d, r) {
         n.datePublished,
         reactions,
         null,
-        cards.get(key) ?? cards.get(url) ?? interactions(n, "Comment"),
+        cards.get(key)?.comments ?? interactions(n, "Comment"),
         url,
       ),
     );
   }
-  // Some company updates have a visible card but no JSON-LD entry.
-  for (const card of d.querySelectorAll("article.main-feed-activity-card")) {
-    const id = attr(card, "data-activity-urn")?.split(":").pop();
-    if (!/^\d{18,20}$/.test(id) || r.posts.some((p) => p.id === id)) continue;
-    const author = attr(
-      card.querySelector('a[data-tracking-control-name$="feed-actor-name"]'),
-      "href",
-    );
-    if (
-      !owner(author) ||
-      card.querySelector('[data-tracking-control-name$="feed-reaction-header"]')
-    )
-      continue;
-    const title = text(
-      card.querySelector(
-        '[data-test-id="main-feed-activity-card__commentary"]',
+  for (const [id, card] of cards) {
+    if (!card.title || r.posts.some((p) => p.id === id)) continue;
+    r.posts.push(
+      record(
+        id,
+        card.title,
+        card.date,
+        card.reactions,
+        null,
+        card.comments,
+        card.url,
       ),
     );
-    const reactions = attr(
-      card.querySelector("[data-num-reactions]"),
-      "data-num-reactions",
-    );
-    if (title)
-      r.posts.push(
-        record(
-          id,
-          title,
-          null,
-          reactions,
-          null,
-          cards.get(id),
-          "https://www.linkedin.com/feed/update/urn:li:activity:" + id + "/",
-        ),
-      );
   }
   r.metric = "Reactions";
 }
@@ -377,120 +380,6 @@ function twitter(d, r) {
     r.posts.forEach((p) => (p.views = p.likes));
   }
 }
-function youtube(d, r) {
-  r.name =
-    text(d.querySelector("h1")) ||
-    meta(d, "title") ||
-    d.title.replace(/ - YouTube$/, "");
-  if (/^YouTube$|^Before you continue/i.test(r.name)) r.name = "";
-  for (const link of d.querySelectorAll(
-    'h3 a[href*="watch?v="],a#video-title-link',
-  )) {
-    const id = attr(link, "href")?.match(/[?&]v=([\w-]{11})\b/)?.[1];
-    if (!id) continue;
-    const card =
-      link.closest("yt-lockup-view-model,ytd-rich-item-renderer") ||
-      link.parentElement.parentElement;
-    const raw =
-      attr(card.querySelector('[aria-label$=" views"]'), "aria-label") ||
-      attr(link, "aria-label") ||
-      "";
-    const value =
-      raw.match(
-        /([\d,.]+(?:\s*(?:million|thousand|billion|[kmb]))?) views?\b/i,
-      )?.[1] ||
-      text(
-        card.querySelector(
-          ".ytContentMetadataViewModelMetadataText,#metadata-line span",
-        ),
-      ).replace(/ views?$/, "");
-    r.posts.push(
-      record(
-        id,
-        text(link),
-        null,
-        count(value),
-        null,
-        null,
-        "https://youtu.be/" + id,
-      ),
-    );
-  }
-}
-function social(d, r) {
-  r.stats = summary(d);
-  r.name = meta(d, "title").split(" (@")[0];
-  if (!Object.keys(r.stats).length) r.name = null;
-  if (r.platform === "Facebook") {
-    r.bio = meta(d, "description");
-    return;
-  }
-  r.metric = "Likes";
-  for (const el of d.querySelectorAll('script[type="application/json"]')) {
-    if (!el.textContent.includes("polaris_ordered_timeline_connection"))
-      continue;
-    const queue = [getJSON(el)];
-    while (queue.length) {
-      const obj = queue.pop();
-      if (!obj || typeof obj !== "object") continue;
-      const list = obj.polaris_ordered_timeline_connection?.edges;
-      if (!Array.isArray(list)) {
-        for (const child of Object.values(obj)) queue.push(child);
-        continue;
-      }
-      for (const { node: n } of list) {
-        if (
-          !n?.caption?.text ||
-          !/^[-\w]+$/.test(n.code) ||
-          (n.user?.username && !same(n.user.username, r.handle))
-        )
-          continue;
-        r.posts.push(
-          record(
-            n.code,
-            n.caption.text,
-            null,
-            n.like_count,
-            n.like_count,
-            n.comment_count,
-            "https://www.instagram.com/p/" + n.code + "/",
-          ),
-        );
-      }
-    }
-  }
-}
-function tiktok(d, r) {
-  const data = getJSON(d.querySelector("#__UNIVERSAL_DATA_FOR_REHYDRATION__"))
-    ?.__DEFAULT_SCOPE__?.["webapp.user-detail"]?.userInfo;
-  const u = data?.user,
-    s = data?.statsV2 || data?.stats;
-  if (!u || !same(u.uniqueId, r.handle) || u.privateAccount) return;
-  r.name = u.nickname || r.handle;
-  r.bio = u.signature;
-  r.stats = {
-    Followers: number(s?.followerCount),
-    Following: number(s?.followingCount),
-    Likes: number(s?.heartCount),
-    Videos: number(s?.videoCount),
-  };
-  for (const video of data.itemList || []) {
-    if (!/^\d+$/.test(video.id)) continue;
-    r.posts.push(
-      record(
-        video.id,
-        video.desc,
-        video.createTime
-          ? new Date(+video.createTime * 1000).toISOString()
-          : null,
-        video.stats?.playCount,
-        video.stats?.diggCount,
-        video.stats?.commentCount,
-        r.url + "/video/" + video.id,
-      ),
-    );
-  }
-}
 export function parsePublic(target, html) {
   const r = {
     platform: target.platform,
@@ -499,7 +388,7 @@ export function parsePublic(target, html) {
     handle: target.id,
     url: canonical(target),
     posts: [],
-    metric: "Views",
+    metric: target.platform === "LinkedIn" ? "Reactions" : "Views",
     stats: {},
     source: "Public",
     retrieved: new Date().toISOString(),
@@ -510,44 +399,10 @@ export function parsePublic(target, html) {
     const read = {
       X: twitter,
       LinkedIn: linkedin,
-      YouTube: youtube,
-      Instagram: social,
-      Facebook: social,
-      TikTok: tiktok,
     }[target.platform];
     read(d, r);
   }
   r.posts = [...new Map(r.posts.map((p) => [p.id, p])).values()].slice(0, 100);
-  return r;
-}
-async function bluesky(target, signal) {
-  const { feed } = await load(
-    "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=" +
-      encodeURIComponent(target.id) +
-      "&limit=100&filter=posts_no_replies",
-    signal,
-  );
-  const r = parsePublic(target, "");
-  r.metric = "Likes";
-  r.via = "Bluesky";
-  for (const { post: p, reason } of feed) {
-    if (reason || p.record.reply) continue;
-    r.handle = p.author.handle;
-    r.name = p.author.displayName || r.handle;
-    r.posts.push(
-      record(
-        p.uri,
-        p.record.text,
-        p.record.createdAt,
-        p.likeCount,
-        p.likeCount,
-        p.replyCount,
-        canonical({ ...target, id: r.handle }) +
-          "/post/" +
-          encodeURIComponent(p.uri.split("/").pop()),
-      ),
-    );
-  }
   return r;
 }
 function asRecentReport(target, feed, issues) {
@@ -575,100 +430,110 @@ export async function publicReport(target, signal, progress = () => {}) {
   const url = canonical(target);
   const issues = [];
   let r;
-  if (target.platform === "Bluesky") {
-    r = await bluesky(target, signal);
-  } else {
-    let timeline,
-      recent,
-      readerDown = false;
-    if (target.platform === "X") {
-      progress("Reading the public X timeline…");
-      try {
-        timeline = await publicTimeline(target, signal);
-        if (timeline.posts.some((p) => p.views != null)) return timeline;
-        issues.push("The timeline returned no posts with views.");
-      } catch (e) {
-        checkAbort(signal);
-        readerDown = !e.status || e.status === 429;
-        issues.push("Timeline via Jina Reader: " + failure(e) + ".");
-      }
-      progress("The timeline had no counts. Checking recent posts directly…");
-      const feed = await recentX(target.id, signal, issues, progress);
-      if (feed) {
-        recent = asRecentReport(target, feed, issues);
-        if (readerDown || recent.posts.some((p) => p.views != null))
-          return recent;
-      }
-      progress("Checking the profile for other public data…");
+  let timeline,
+    recent,
+    readerDown = false;
+  if (target.platform === "X") {
+    progress("Reading the public X timeline…");
+    try {
+      timeline = await publicTimeline(target, signal);
+      if (timeline.posts.some((p) => p.views != null)) return timeline;
+      issues.push("The timeline returned no posts with views.");
+    } catch (e) {
+      checkAbort(signal);
+      readerDown = !e.status || e.status === 429;
+      issues.push("Timeline via Jina Reader: " + failure(e) + ".");
     }
-    const [page, account] = await Promise.allSettled([
-      readerDown
-        ? null
-        : load("https://r.jina.ai/" + url, signal, {
-            html: true,
-            timeout: target.platform === "X" ? 8000 : 30000,
-          }).then((html) => parsePublic(target, html)),
-      target.platform === "X" && !recent
-        ? load(
-            "https://api.fxtwitter.com/" + encodeURIComponent(target.id),
-            signal,
-            { timeout: 5500 },
-          )
-        : null,
-    ]);
-    checkAbort(signal);
-    r = page.value?.posts.some((p) => p.views != null)
-      ? page.value
-      : timeline?.posts.length
-        ? timeline
-        : recent ||
-          (page.value?.posts.length
-            ? page.value
-            : timeline?.archive
-              ? timeline
-              : page.value || parsePublic(target, ""));
-    const u = account.value?.user;
-    if (u && same(u.screen_name, target.id) && !u.protected) {
-      r.name = u.name || u.screen_name;
-      r.bio = u.description;
-      r.stats = {
-        Followers: number(u.followers),
-        Following: number(u.following),
-        "Lifetime posts": number(u.tweets),
-        "Media posts": number(u.media_count),
-      };
-      r.via =
-        r.posts.length || r.archive ? r.via + " and FxTwitter" : "FxTwitter";
+    progress("The timeline had no counts. Checking recent posts directly…");
+    const feed = await recentX(target.id, signal, issues, progress);
+    if (feed) {
+      recent = asRecentReport(target, feed, issues);
+      if (readerDown || recent.posts.some((p) => p.views != null))
+        return recent;
     }
+    progress("Checking the profile for other public data…");
+  }
+  if (target.platform === "LinkedIn")
+    progress("Reading public LinkedIn posts and reactions…");
+  const [page, account] = await Promise.allSettled([
+    readerDown
+      ? null
+      : load("https://r.jina.ai/" + url, signal, {
+          html: true,
+          timeout: target.platform === "X" ? 8000 : 30000,
+        }).then((html) => parsePublic(target, html)),
+    target.platform === "X" && !recent
+      ? load(
+          "https://api.fxtwitter.com/" + encodeURIComponent(target.id),
+          signal,
+          { timeout: 5500 },
+        )
+      : null,
+  ]);
+  checkAbort(signal);
+  r = page.value?.posts.some((p) => p.views != null)
+    ? page.value
+    : timeline?.posts.length
+      ? timeline
+      : recent ||
+        (page.value?.posts.length
+          ? page.value
+          : timeline?.archive
+            ? timeline
+            : page.value || parsePublic(target, ""));
+  if (target.platform === "LinkedIn" && !r.posts.some((p) => p.views != null)) {
+    issues.push(
+      page.status === "rejected"
+        ? "LinkedIn via Jina Reader failed (" + failure(page.reason) + ")."
+        : r.posts.length
+          ? "LinkedIn returned text without public reaction counts."
+          : "LinkedIn did not expose authored posts on its public page. More activity may require sign-in.",
+    );
+  }
+  const u = account.value?.user;
+  if (u && same(u.screen_name, target.id) && !u.protected) {
+    r.name = u.name || u.screen_name;
+    r.bio = u.description;
+    r.stats = {
+      Followers: number(u.followers),
+      Following: number(u.following),
+      "Lifetime posts": number(u.tweets),
+      "Media posts": number(u.media_count),
+    };
+    r.via =
+      r.posts.length || r.archive ? r.via + " and FxTwitter" : "FxTwitter";
+  }
+  if (
+    ["X", "LinkedIn"].includes(target.platform) &&
+    !r.name &&
+    !r.posts.length
+  ) {
+    const fallback = await load(
+      "https://api.microlink.io/?url=" + encodeURIComponent(url),
+      signal,
+    ).catch(() => null);
+    const m = fallback?.data;
     if (
-      ["X", "LinkedIn"].includes(target.platform) &&
-      !r.name &&
-      !r.posts.length
+      m?.title &&
+      m.url &&
+      !/not found|sign in|login|join linkedin/i.test(m.title) &&
+      m.description &&
+      /\| LinkedIn$|\) on X$/.test(m.title)
     ) {
-      const fallback = await load(
-        "https://api.microlink.io/?url=" + encodeURIComponent(url),
-        signal,
-      ).catch(() => null);
-      const m = fallback?.data;
+      let p;
+      try {
+        p = profile(m.url);
+      } catch {}
       if (
-        m?.title &&
-        m.url &&
-        !/not found|sign in|login|join linkedin/i.test(m.title) &&
-        m.description &&
-        /\| LinkedIn$|\) on X$/.test(m.title)
+        p?.platform === target.platform &&
+        p.kind === target.kind &&
+        same(p.id, target.id)
       ) {
-        const p = profile(m.url);
-        if (
-          p.platform === target.platform &&
-          p.kind === target.kind &&
-          same(p.id, target.id)
-        ) {
-          r.name = m.author || m.title.split(" |")[0];
-          r.bio = m.description;
-          r.via = "Microlink";
-          const followers = m.description.match(/([\d,]+) followers/i)?.[1];
-          if (followers) r.stats.Followers = followers;
-        }
+        r.name = m.author || m.title.split(" |")[0];
+        r.bio = m.description;
+        r.via = "Microlink";
+        const followers = m.description.match(/([\d,]+) followers/i)?.[1];
+        if (followers) r.stats.Followers = followers;
       }
     }
   }

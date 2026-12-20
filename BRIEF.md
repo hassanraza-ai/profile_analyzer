@@ -1,6 +1,6 @@
 # Profile Analyzer · build prompt
 
-Build a responsive analytics app for creators who want to understand how the language of their titles and captions relates to post performance. Start with a social profile URL. Recognize YouTube, X/Twitter, Instagram, Facebook, LinkedIn, TikTok and Bluesky. Use documented APIs with the appropriate permissions, explain unavailable access and accept local post-level CSVs. Never substitute sample records for failed requests. Include distinctly labeled, interactive demo accounts.
+Build a responsive analyzer for X (Twitter) profiles and LinkedIn personal and company pages. Put the profile URL field first. Let visitors try real public examples without signing in, uploading files or entering API keys. Do not pre-load personal reports, invent counts, or use fictional data when a lookup fails. Provide a retry button for limited results. Keep reports in memory and allow optional local CSV imports. Offer saved themes and color preferences.
 
 Make it easy to move from a profile overview to an individual post. Show coverage, publication dates, performance distributions, trends by publication cohort, top posts, engagement, title length and posting time. Keep views, impressions and likes distinct. Allow date filtering, search, sorting and downloads.
 
@@ -10,4 +10,4 @@ Provide reproducible tests for statistical calculations, imports, URL parsing, A
 
 ## Public edition
 
-Make the primary action a keyless public profile lookup on GitHub Pages, especially for X and LinkedIn. Accept both personal and company LinkedIn links. Return only verifiable public information. Identify limited samples, distinguish reactions from views and show a summary when a feed is unavailable. Use the existing Google Analytics and Microsoft Clarity settings and shared privacy controls. Exclude profile lookups and imported content from recording.
+Make the primary action a keyless public profile lookup on GitHub Pages, for X and LinkedIn only. Accept both personal and company LinkedIn links. Return only verifiable public information. Identify limited samples, distinguish reactions from views and show a summary when a feed is unavailable. Use the existing Google Analytics and Microsoft Clarity settings and shared privacy controls. Exclude profile lookups and imported content from recording.

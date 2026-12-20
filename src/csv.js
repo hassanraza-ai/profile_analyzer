@@ -47,6 +47,7 @@ export function parseCSV(text) {
     "caption",
     "text",
     "post text",
+    "tweet",
     "tweet text",
     "description",
     "content title",
@@ -80,6 +81,7 @@ export function parseCSV(text) {
     "comment count",
     "comments added",
     "replies",
+    "reply count",
   );
   const id = column("id", "video id", "post id", "tweet id", "content");
   const value = views ?? impressions ?? likes;
@@ -130,7 +132,13 @@ export function parseCSV(text) {
   return {
     posts,
     metric:
-      views != null ? "Views" : impressions != null ? "Impressions" : "Likes",
+      views != null
+        ? "Views"
+        : impressions != null
+          ? "Impressions"
+          : headers[likes] === "reactions"
+            ? "Reactions"
+            : "Likes",
     skipped,
   };
 }

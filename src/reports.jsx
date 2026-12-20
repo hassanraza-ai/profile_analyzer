@@ -165,13 +165,13 @@ export function postExport(rows, metric, source) {
     })),
   );
 }
-function PostsTable({ posts, metric, video, open }) {
+function PostsTable({ posts, metric, open }) {
   return (
     <div className="scroll">
       <table>
         <thead>
           <tr>
-            <th>{video ? "Video title" : "Post"}</th>
+            <th>Post</th>
             <th>Published</th>
             <th>{metric}</th>
             {!["Likes", "Reactions"].includes(metric) && <th>Likes</th>}
@@ -185,11 +185,7 @@ function PostsTable({ posts, metric, video, open }) {
             <tr key={i} onClick={() => open(p)}>
               <td>
                 <button className="titleCell">
-                  {p.image ? (
-                    <img src={p.image} alt="" />
-                  ) : (
-                    <FileText size={17} />
-                  )}
+                  <FileText size={17} />
                   <span>{p.title || "Untitled post"}</span>
                 </button>
               </td>
@@ -216,7 +212,7 @@ function PostsTable({ posts, metric, video, open }) {
 export function Content({
   rows,
   metric,
-  video,
+
   go,
   open,
   short = false,
@@ -234,9 +230,7 @@ export function Content({
     <>
       <article className="card">
         <div className="sectionHead padded">
-          <h2>
-            {short ? (video ? "Top videos" : "Top posts") : "Content library"}
-          </h2>
+          <h2>{short ? "Top posts" : "Content library"}</h2>
           {short ? (
             <button className="link" onClick={() => go("Content")}>
               View all <ArrowRight />
@@ -285,7 +279,7 @@ export function Content({
           )}
         </div>
         <PostsTable
-          {...{ metric, video, open }}
+          {...{ metric, open }}
           posts={
             short ? items.slice(0, 5) : items.slice(page * 10, page * 10 + 10)
           }

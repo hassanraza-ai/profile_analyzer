@@ -13,7 +13,8 @@
     "dev": "npm run build && npm start",
     "format": "prettier --write src server.js providers.js test index.html package.json",
     "preview": "HOST=0.0.0.0 npm start",
-    "pages": "vite build --mode pages --base=/profile_analyzer/ --outDir=dist-pages"
+    "pages": "vite build --mode pages --base=/profile_analyzer/ --outDir=dist-pages",
+    "test:live": "node --use-env-proxy --use-system-ca scripts/verify-live.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",

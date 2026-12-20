@@ -58,16 +58,14 @@ export function Snapshot({ report: r, about, pending, loadPosts, retry }) {
                         ? "View counts were unavailable. "
                         : "") +
                       "Counts may be cached."
-                    : r.platform === "YouTube"
-                      ? "View counts are rounded. Relative ages are excluded from date analysis."
-                      : r.platform === "X"
-                        ? "The feed can include pinned and popular posts. Publication times are derived from post IDs when needed."
-                        : "")}{" "}
+                    : r.platform === "X"
+                      ? "The feed can include pinned and popular posts. Publication times are derived from post IDs when needed."
+                      : "")}{" "}
         <button className="link inline" onClick={about}>
           {r.via} · Details
         </button>
       </p>
-      {r.platform === "X" && (r.issues?.length > 0 || !measured) && (
+      {(r.issues?.length > 0 || !measured) && (
         <div className="recovery">
           {!!r.issues?.length && (
             <details open={!measured}>
@@ -82,7 +80,7 @@ export function Snapshot({ report: r, about, pending, loadPosts, retry }) {
             disabled={pending}
           >
             <RefreshCw size={15} />
-            Retry timeline
+            {r.platform === "X" ? "Retry timeline" : "Retry LinkedIn"}
           </button>
         </div>
       )}

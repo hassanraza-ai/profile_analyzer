@@ -4,7 +4,6 @@ import { createRoot } from "react-dom/client";
 import "@fontsource-variable/inter";
 import "./style.css";
 import {
-  Activity,
   Palette,
   ArrowRight,
   BookOpen,
@@ -31,7 +30,7 @@ import { range, day, dated, associations, summarize, tokens } from "./stats.js";
 import { download, parseCSV } from "./csv.js";
 import { Snapshot, Frequency, Distribution } from "./summary.jsx";
 import { publicSources, publicReport, moreX } from "./public.js";
-import { demos } from "./demo.js";
+import { Start, Brand, Logo } from "./start.jsx";
 import { date, fmt, Kpis, Trend, Select } from "./charts.jsx";
 import {
   TopWords,
@@ -44,45 +43,8 @@ import {
   wordExport,
 } from "./reports.jsx";
 
-function Brand({ name }) {
-  if (name === "LinkedIn")
-    return (
-      <span className="linkedin" aria-label="LinkedIn">
-        in
-      </span>
-    );
-  if (name === "YouTube")
-    return (
-      <svg viewBox="0 0 22 16" width="19" aria-label={name}>
-        <rect width="22" height="16" rx="5" fill="#f00" />
-        <path fill="white" d="M9 4.5 15 8 9 11.5Z" />
-      </svg>
-    );
-  if (name === "Instagram")
-    return (
-      <span className="ig" aria-label={name}>
-        <i />
-      </span>
-    );
-  if (name === "X")
-    return (
-      <svg viewBox="0 0 24 24" width="16" aria-label={name}>
-        <path
-          d="M2 2h6l14 20h-6ZM2 22l8-9m4-4 7-7"
-          stroke="currentColor"
-          fill="none"
-          strokeWidth="2"
-        />
-      </svg>
-    );
-  return <Activity size={16} />;
-}
 function Avatar({ user }) {
-  return user.avatar ? (
-    <img className="avatar" alt="" src={user.avatar} />
-  ) : (
-    <span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span>
-  );
+  return <span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span>;
 }
 const nav = [
   ["Overview", LayoutDashboard],
@@ -91,6 +53,7 @@ const nav = [
   ["Posting patterns", Clock3],
 ];
 function Sidebar({
+  home,
   page,
   go,
   profiles,
@@ -109,14 +72,7 @@ function Sidebar({
         aria-label="Close navigation"
       />
       <aside className={menu ? "visible" : ""}>
-        <button className="logo" onClick={() => go("Overview")}>
-          <span className="logoMark" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-          Profile Analyzer
-        </button>
+        <Logo home={home} />
         <nav>
           <small>Analytics</small>
           {nav.map(([name, Icon]) => (
@@ -213,7 +169,7 @@ function Import({ link, done }) {
     hint = profile(link);
   } catch {}
   const [name, setName] = useState(hint?.id || ""),
-    [platform, setPlatform] = useState(hint?.platform || "YouTube"),
+    [platform, setPlatform] = useState(hint?.platform || "X"),
     [error, setError] = useState("");
   async function load(file) {
     if (!file) return;
@@ -236,8 +192,8 @@ function Import({ link, done }) {
       <h2>Import CSV</h2>
       <p>
         One row per post. Required columns are <b>title</b> or <b>caption</b>{" "}
-        and <b>views</b>, <b>impressions</b> or <b>likes</b>. Add date, likes
-        and comments for more detail.
+        and <b>views</b>, <b>impressions</b>, <b>reactions</b> or <b>likes</b>.
+        Add date, likes and comments for more detail.
       </p>
       <div className="controls">
         <input
@@ -251,7 +207,7 @@ function Import({ link, done }) {
         <Select
           label="Platform"
           value={platform}
-          items={[...Object.keys(sources), "Other"].map((s) => [s, s])}
+          items={Object.keys(sources).map((s) => [s, s])}
           onChange={setPlatform}
         />
       </div>
@@ -266,14 +222,6 @@ function Import({ link, done }) {
           }}
         />
       </label>
-      {pending && (
-        <div role="status" className="notice busy">
-          <span>Reading public data… This can take up to a minute.</span>
-          <button className="link" onClick={cancel}>
-            Cancel
-          </button>
-        </div>
-      )}
       {error && (
         <p className="negative" role="alert">
           {error}
@@ -284,7 +232,7 @@ function Import({ link, done }) {
         onClick={() =>
           download("profile-template", [
             {
-              title: "Example video",
+              title: "Example post",
               date: "2026-01-01",
               views: 1200,
               likes: 32,
@@ -321,8 +269,8 @@ function Method() {
         Average = total divided by measured posts. Engagement = 100 × (total
         likes + comments) / total views or impressions, using only posts with
         all three counts. Blanks are unavailable, zeros are measurements.
-        Quartiles use linear interpolation. For like-only reports, average
-        replies replaces engagement.
+        Quartiles use linear interpolation. For reports based on likes or
+        reactions, average replies replaces engagement.
       </p>
       <h3>Words and phrases</h3>
       <p>
@@ -356,7 +304,8 @@ function Method() {
         These are exploratory associations. The tests assume independent posts,
         which a series or shared audience may violate. Co-occurring words,
         topic, promotion, post age, format and audience growth can drive the
-        differences. Changing a title is not guaranteed to change views.
+        differences. A word’s past performance does not predict the effect of
+        adding it to another post.
       </p>
     </>
   );
@@ -366,9 +315,10 @@ function protect() {
   document.dispatchEvent(new Event("private-analysis"));
 }
 const staticMode = import.meta.env.MODE === "pages";
+const blank = { posts: [], metric: "Views", name: "", platform: "X" };
 function App() {
-  const [profiles, setProfiles] = useState(demos),
-    [active, setActive] = useState(demos[0]),
+  const [profiles, setProfiles] = useState([]),
+    [active, setActive] = useState(blank),
     [page, setPage] = useState("Overview"),
     [days, setDays] = useState(30),
     [stack, setStack] = useState([]),
@@ -382,7 +332,7 @@ function App() {
   const input = useRef(),
     request = useRef();
   const { metric, posts, platform, source } = active;
-  const video = ["YouTube", "TikTok"].includes(platform);
+
   const times = posts.filter((p) => p.date).map(dated);
   const end =
       (Math.floor((times.length ? Math.max(...times) : Date.now()) / day) + 1) *
@@ -430,7 +380,7 @@ function App() {
   function switchTo(p) {
     cancel();
     setActive(p);
-    setDays(p.source === "Sample" ? 30 : 0);
+    setDays(0);
     setLink("");
     go("Overview");
   }
@@ -449,7 +399,7 @@ function App() {
           x.source !== p.source ||
           x.kind !== p.kind ||
           x.platform !== p.platform ||
-          x.handle !== p.handle,
+          x.handle.toLowerCase() !== p.handle.toLowerCase(),
       ),
     ]);
     switchTo(p);
@@ -491,7 +441,6 @@ function App() {
       if (
         !staticMode &&
         configured?.includes(target.platform) &&
-        target.platform !== "Bluesky" &&
         target.kind !== "in"
       ) {
         try {
@@ -542,7 +491,7 @@ function App() {
   const context = {
     rows,
     metric,
-    video,
+
     go,
     open,
     source: source + " · " + platform + " · " + active.name,
@@ -553,245 +502,290 @@ function App() {
     [365, "Last 365 days"],
     [0, "All time"],
   ];
+  const form = (
+    <form onSubmit={(e) => analyze(e)}>
+      <label className="url">
+        <Link2 size={19} />
+        <input
+          ref={input}
+          aria-label="Profile URL"
+          placeholder={
+            active === blank
+              ? "Paste an X or LinkedIn profile URL"
+              : "X or LinkedIn profile URL"
+          }
+          autoCapitalize="none"
+          spellCheck="false"
+          enterKeyHint="go"
+          autoComplete="off"
+          maxLength={1000}
+          value={link}
+          onChange={(e) => {
+            cancel();
+            setLink(e.target.value);
+          }}
+        />
+      </label>
+      <button className="btn primary" disabled={pending}>
+        {pending ? (
+          <>
+            <LoaderCircle className="spin" size={17} />
+            Analyzing
+          </>
+        ) : (
+          <>
+            Analyze <ArrowRight size={17} />
+          </>
+        )}
+      </button>
+    </form>
+  );
+  const tools = (
+    <>
+      {" "}
+      <button
+        aria-label="Import CSV"
+        className="btn import"
+        onClick={() => show("import")}
+      >
+        <CloudUpload size={18} />
+        <span>Import CSV</span>
+      </button>
+      <button
+        className="icon palette"
+        title="Appearance"
+        aria-label="Theme and colors"
+        onClick={() => show("appearance")}
+      >
+        <Palette size={21} />
+      </button>
+      <button
+        className="icon help"
+        aria-label="Help"
+        onClick={() => show("help")}
+      >
+        <CircleHelp size={21} />
+      </button>
+    </>
+  );
+  const notices = (
+    <>
+      {" "}
+      {pending && (
+        <div role="status" className="notice busy">
+          <span>
+            {progress || "Reading public data… This can take up to a minute."}
+          </span>
+          <button className="link" onClick={cancel}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="notice" role="alert">
+          <span>{error}</span>
+          <button className="link" onClick={() => show("sources")}>
+            Data sources
+          </button>
+          <button
+            className="icon"
+            onClick={() => setError("")}
+            aria-label="Dismiss"
+          >
+            <X size={17} />
+          </button>
+        </div>
+      )}
+    </>
+  );
   return (
     <>
-      <Sidebar
-        {...{ page, go, profiles, active, switchTo, add, show, menu }}
-        close={() => setMenu(false)}
-      />
-      <main>
-        <header>
-          <button
-            className="icon hamburger"
-            aria-label="Navigation"
-            onClick={() => setMenu(true)}
-          >
-            <Menu />
-          </button>
-          <form onSubmit={analyze}>
-            <label className="url">
-              <Link2 size={19} />
-              <input
-                ref={input}
-                aria-label="Profile URL"
-                placeholder="Paste a public profile URL..."
-                autoComplete="off"
-                maxLength={1000}
-                value={link}
-                onChange={(e) => {
-                  cancel();
-                  setLink(e.target.value);
-                }}
-              />
-            </label>
-            <button className="btn primary" disabled={pending}>
-              {pending ? (
-                <>
-                  <LoaderCircle className="spin" size={17} />
-                  Analyzing
-                </>
-              ) : (
-                <>
-                  Analyze <ArrowRight size={17} />
-                </>
-              )}
-            </button>
-          </form>
-          <button
-            aria-label="Import CSV"
-            className="btn import"
-            onClick={() => show("import")}
-          >
-            <CloudUpload size={18} />
-            <span>Import CSV</span>
-          </button>
-          <button
-            className="icon palette"
-            title="Appearance"
-            aria-label="Theme and colors"
-            onClick={() => show("appearance")}
-          >
-            <Palette size={21} />
-          </button>
-          <button
-            className="icon help"
-            aria-label="Help"
-            onClick={() => show("help")}
-          >
-            <CircleHelp size={21} />
-          </button>
-        </header>
-        <div className="workspace">
-          {pending && (
-            <div role="status" className="notice busy">
-              <span>
-                {progress ||
-                  "Reading public data… This can take up to a minute."}
-              </span>
-              <button className="link" onClick={cancel}>
-                Cancel
-              </button>
-            </div>
-          )}
-          {error && (
-            <div className="notice" role="alert">
-              <span>{error}</span>
-              <button className="link" onClick={() => show("sources")}>
-                Data sources
-              </button>
+      {active === blank ? (
+        <Start
+          {...{ form, tools, notices, show, pending, switchTo }}
+          focus={add}
+          recent={profiles}
+          run={(url) => {
+            setLink(url);
+            analyze(null, url);
+          }}
+        />
+      ) : (
+        <>
+          <Sidebar
+            home={() => switchTo(blank)}
+            {...{ page, go, profiles, active, switchTo, add, show, menu }}
+            close={() => setMenu(false)}
+          />
+          <main>
+            <header>
               <button
-                className="icon"
-                onClick={() => setError("")}
-                aria-label="Dismiss"
+                className="icon hamburger"
+                aria-label="Navigation"
+                onClick={() => setMenu(true)}
               >
-                <X size={17} />
+                <Menu />
               </button>
-            </div>
-          )}
-          <div className="profileHead">
-            <Avatar user={active} />
-            <div className="identity">
-              <div>
-                <h1>{active.name}</h1>
-                <button
-                  onClick={() => show("about")}
-                  className={"badge " + source}
-                >
-                  {source === "Sample"
-                    ? "Sample data"
-                    : source === "Public"
-                      ? "Public snapshot"
-                      : source === "API"
-                        ? "API snapshot"
-                        : "CSV import"}
-                </button>
+              {form}
+              {tools}
+            </header>
+            <div className="workspace">
+              {notices}
+              <div className="profileHead">
+                <Avatar user={active} />
+                <div className="identity">
+                  <div>
+                    <h1>{active.name}</h1>
+                    <button
+                      onClick={() => show("about")}
+                      className={"badge " + source}
+                    >
+                      {source === "Public"
+                        ? "Public snapshot"
+                        : source === "API"
+                          ? "API snapshot"
+                          : "CSV import"}
+                    </button>
+                  </div>
+                  <div className="meta">
+                    <Brand name={platform} />
+                    {platform === "X" ? "Twitter" : platform}
+                    {active.handle && (
+                      <>
+                        <i />
+                        {platform === "X"
+                          ? "@"
+                          : active.kind === "in"
+                            ? "in/"
+                            : "company/"}
+                        {active.handle}
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="actions">
+                  {!!times.length && (
+                    <Select
+                      label="Date range"
+                      icon={CalendarDays}
+                      items={dates}
+                      value={days}
+                      onChange={setDays}
+                    />
+                  )}
+                  <button
+                    className="btn"
+                    disabled={!rows.length && source !== "Public"}
+                    onClick={() =>
+                      rows.length
+                        ? show("export")
+                        : download("profile-summary", [
+                            {
+                              platform,
+                              name: active.name,
+                              url: active.url,
+                              source: active.via,
+                              retrieved: active.retrieved,
+                              ...active.stats,
+                            },
+                          ])
+                    }
+                  >
+                    <Download size={16} /> Export
+                  </button>
+                </div>
               </div>
-              <div className="meta">
-                <Brand name={platform} />
-                {platform}
-                {active.handle && (
+              <div
+                className="sections"
+                key={profiles.indexOf(active) + "-" + days + "-" + page}
+              >
+                {source === "Public" &&
+                  (page === "Overview" || !posts.length) && (
+                    <Snapshot
+                      retry={() => analyze(null, active.url, true)}
+                      loadPosts={loadPosts}
+                      pending={pending}
+                      report={active}
+                      about={() => show("about")}
+                    />
+                  )}
+                {posts.length > 0 && (
+                  <div className="coverage">
+                    {fmt(rows.length)} of {fmt(posts.length)} posts · {s.n} with{" "}
+                    {metric.toLowerCase()}
+                    {!["Likes", "Reactions"].includes(metric) &&
+                      s.complete > 0 && (
+                        <> · {s.complete} with complete engagement data</>
+                      )}{" "}
+                    {times.length > 0 && <> · Through {date(end - 1, true)}</>}
+                    <button className="link" onClick={() => show("about")}>
+                      Details
+                    </button>
+                  </div>
+                )}
+                {!s.n &&
+                  rows.length > 0 &&
+                  ["Overview", "Word analysis"].includes(page) && (
+                    <Frequency rows={rows} />
+                  )}
+                {page === "Overview" && rows.length > 0 && (
                   <>
-                    <i />@{active.handle}
+                    {" "}
+                    {s.n > 0 && (
+                      <>
+                        <Kpis {...context} previous={previous} />
+                        <div className="visuals">
+                          {rows.filter((p) => p.date && p.views != null)
+                            .length >= 2 ? (
+                            <Trend
+                              {...context}
+                              start={start}
+                              end={end}
+                              info={info}
+                            />
+                          ) : (
+                            <Distribution {...context} />
+                          )}
+                          <TopWords
+                            {...{ words, metric, go, info }}
+                            open={openWord}
+                          />
+                        </div>
+                      </>
+                    )}
+                    <Content {...context} short />
                   </>
                 )}
-              </div>
-            </div>
-            <div className="actions">
-              {!!times.length && (
-                <Select
-                  label="Date range"
-                  icon={CalendarDays}
-                  items={dates}
-                  value={days}
-                  onChange={setDays}
-                />
-              )}
-              <button
-                className="btn"
-                disabled={!rows.length && source !== "Public"}
-                onClick={() =>
-                  rows.length
-                    ? show("export")
-                    : download("profile-summary", [
-                        {
-                          platform,
-                          name: active.name,
-                          url: active.url,
-                          source: active.via,
-                          retrieved: active.retrieved,
-                          ...active.stats,
-                        },
-                      ])
-                }
-              >
-                <Download size={16} /> Export
-              </button>
-            </div>
-          </div>
-          <div
-            className="sections"
-            key={profiles.indexOf(active) + "-" + days + "-" + page}
-          >
-            {source === "Public" && (page === "Overview" || !posts.length) && (
-              <Snapshot
-                retry={() => analyze(null, active.url, true)}
-                loadPosts={loadPosts}
-                pending={pending}
-                report={active}
-                about={() => show("about")}
-              />
-            )}
-            {source !== "Sample" && posts.length > 0 && (
-              <div className="coverage">
-                {fmt(rows.length)} of {fmt(posts.length)} posts · {s.n} with{" "}
-                {metric.toLowerCase()}
-                {!["Likes", "Reactions"].includes(metric) && s.complete > 0 && (
-                  <> · {s.complete} with complete engagement data</>
-                )}{" "}
-                {times.length > 0 && <> · Through {date(end - 1, true)}</>}
-                <button className="link" onClick={() => show("about")}>
-                  Details
-                </button>
-              </div>
-            )}
-            {!s.n &&
-              rows.length > 0 &&
-              ["Overview", "Word analysis"].includes(page) && (
-                <Frequency rows={rows} />
-              )}
-            {page === "Overview" && rows.length > 0 && (
-              <>
-                {" "}
-                {s.n > 0 && (
-                  <>
-                    <Kpis {...context} previous={previous} />
-                    <div className="visuals">
-                      {rows.filter((p) => p.date && p.views != null).length >=
-                      2 ? (
-                        <Trend
-                          {...context}
-                          start={start}
-                          end={end}
-                          info={info}
-                        />
-                      ) : (
-                        <Distribution {...context} />
-                      )}
-                      <TopWords
-                        {...{ words, metric, go, info }}
-                        open={openWord}
-                      />
-                    </div>
-                  </>
+                {page === "Content" && posts.length > 0 && (
+                  <Content {...context} />
                 )}
-                <Content {...context} short />
-              </>
-            )}
-            {page === "Content" && posts.length > 0 && <Content {...context} />}
-            {page === "Word analysis" && s.n > 0 && (
-              <Words
-                {...context}
-                words={pairs ? phrases : words}
-                {...{ pairs, setPairs, info }}
-                open={openWord}
-              />
-            )}
-            {page === "Posting patterns" && posts.length > 0 && (
-              <Patterns {...context} />
-            )}
-          </div>
-          <footer>
-            {source === "Public"
-              ? "Public snapshot · " + new Date(active.retrieved).toUTCString()
-              : "Current " +
-                metric.toLowerCase() +
-                " grouped by publish date · UTC"}
-            <button className="link" onClick={info}>
-              Methodology
-            </button>
-          </footer>
-        </div>
-      </main>
+                {page === "Word analysis" && s.n > 0 && (
+                  <Words
+                    {...context}
+                    words={pairs ? phrases : words}
+                    {...{ pairs, setPairs, info }}
+                    open={openWord}
+                  />
+                )}
+                {page === "Posting patterns" && posts.length > 0 && (
+                  <Patterns {...context} />
+                )}
+              </div>
+              <footer>
+                {source === "Public"
+                  ? "Public snapshot · " +
+                    new Date(active.retrieved).toUTCString()
+                  : "Current " +
+                    metric.toLowerCase() +
+                    " grouped by publish date · UTC"}
+                <button className="link" onClick={info}>
+                  Methodology
+                </button>
+              </footer>
+            </div>
+          </main>
+        </>
+      )}
       {modal && (
         <Modal
           key={stack.length}
@@ -819,19 +813,17 @@ function App() {
                 {active.name} · {platform} · {source}
               </p>
               <p>
-                {source === "Sample"
-                  ? "Fictional profile with simulated post metrics. Paste a link or import a CSV to analyze real content."
-                  : source === "Public"
-                    ? publicSources[platform] +
-                      " Source: " +
-                      active.via +
-                      ". Snapshots may be cached or incomplete. Retrieved " +
+                {source === "Public"
+                  ? publicSources[platform] +
+                    " Source: " +
+                    active.via +
+                    ". Snapshots may be cached or incomplete. Retrieved " +
+                    new Date(active.retrieved).toUTCString()
+                  : source === "API"
+                    ? sources[platform][1] +
+                      " Retrieved " +
                       new Date(active.retrieved).toUTCString()
-                    : source === "API"
-                      ? sources[platform][1] +
-                        " Retrieved " +
-                        new Date(active.retrieved).toUTCString()
-                      : "Local CSV. " + active.skipped + " total rows skipped."}
+                    : "Local CSV. " + active.skipped + " total rows skipped."}
               </p>
               <p>
                 {rows.length} posts in selection. {s.n} with{" "}
@@ -844,18 +836,16 @@ function App() {
                 undated posts are shown only in All time. Profiles are kept in
                 memory until you refresh.
               </p>
-              {source !== "Sample" && (
-                <button
-                  className="btn"
-                  onClick={() => {
-                    setProfiles(profiles.filter((p) => p !== active));
-                    switchTo(demos[0]);
-                  }}
-                >
-                  <Trash2 size={16} />
-                  Remove report
-                </button>
-              )}
+              <button
+                className="btn"
+                onClick={() => {
+                  setProfiles(profiles.filter((p) => p !== active));
+                  switchTo(profiles.find((p) => p !== active) || blank);
+                }}
+              >
+                <Trash2 size={16} />
+                Remove report
+              </button>
             </>
           )}
           {modal.type === "export" && (
@@ -903,9 +893,9 @@ function App() {
             <>
               <h2>Analyze a profile</h2>
               <p>
-                Paste a channel or profile URL into the top bar and choose
-                Analyze. You can also import a post-level CSV. Sample data is
-                fictional and never mixed with your reports.
+                Paste an X or LinkedIn profile URL and choose Analyze. LinkedIn
+                personal profiles and company pages are supported. Public access
+                varies by account. You can also import a post-level CSV.
               </p>
               <button
                 className="btn primary"
@@ -941,9 +931,9 @@ function App() {
                 timeline is unavailable, the browser requests recent posts
                 directly from Teapawt and sends their public post IDs and handle
                 to FxTwitter or VxTwitter for counts. FxTwitter also supplies X
-                account totals. Microlink can provide LinkedIn and X metadata
-                and Bluesky serves its own feed. These providers can receive
-                your IP address and may cache results.
+                account totals. Microlink can provide LinkedIn and X metadata.
+                These providers can receive your IP address and may cache
+                results.
               </p>
               <p>
                 Profiles may expose only a subset of posts or a summary. No
@@ -957,7 +947,7 @@ function App() {
                     {name}
                   </strong>
                   <small>
-                    {configured?.includes(name) && name !== "Bluesky"
+                    {configured?.includes(name)
                       ? "Server connected"
                       : "Public lookup"}
                   </small>
