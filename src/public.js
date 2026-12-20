@@ -74,7 +74,7 @@ function record(id, title, date, views, likes, comments, url) {
     url,
   };
 }
-function linkedin(d, r) {
+function linkedin(d, r, target) {
   const nodes = [...d.querySelectorAll('script[type="application/ld+json"]')]
     .flatMap((el) => getJSON(el))
     .flatMap((x) => x?.["@graph"] || x)
@@ -89,15 +89,24 @@ function linkedin(d, r) {
       return false;
     }
   }
+  const article =
+    target.article &&
+    nodes.find(
+      (n) =>
+        n["@type"] === "Article" &&
+        owner(n.author?.url) &&
+        (n.url || n.mainEntityOfPage) === target.article,
+    );
+  if (target.article && !article) return;
   const who = nodes.find(
     (n) => ["Person", "Organization"].includes(n["@type"]) && owner(n.url),
   );
   const match = d.title?.match(/^(.+?)(?: - .*?)? \| LinkedIn$/);
-  if (!who && !match) return;
+  if (!article && !who && !match) return;
   const canonicalURL =
     meta(d, "url") || attr(d.querySelector('link[rel="canonical"]'), "href");
-  if (!who && canonicalURL && !owner(canonicalURL)) return;
-  r.name = who?.name || match?.[1] || r.handle;
+  if (!article && !who && canonicalURL && !owner(canonicalURL)) return;
+  r.name = article?.author.name || who?.name || match?.[1] || r.handle;
   if (/sign in|not found|login|join linkedin/i.test(r.name)) {
     r.name = null;
     return;
@@ -214,6 +223,45 @@ function linkedin(d, r) {
       ),
     );
   }
+  // Only public activity pages for this exact account can extend the queue.
+  // Never follow a signup redirect or an arbitrary URL embedded in post text.
+  r.next = [];
+  for (const a of d.querySelectorAll(
+    'a[rel~="next"],a[aria-label="Next"],a[aria-label="Next page"],link[rel="next"],a[data-tracking-control-name$="pagination-next"]',
+  )) {
+    try {
+      const u = new URL(attr(a, "href"), target.page || r.url);
+      if (!owner(u.href) || u.protocol !== "https:") continue;
+      const section = u.pathname.split("/").filter(Boolean).slice(2).join("/");
+      const key = ["page", "start"].find((k) =>
+        /^\d{1,9}$/.test(u.searchParams.get(k)),
+      );
+      if (key)
+        r.next.push(
+          r.url +
+            (section ? section + "/" : "") +
+            "?" +
+            key +
+            "=" +
+            u.searchParams.get(key),
+        );
+    } catch {}
+  }
+  if (article) {
+    r.related = [];
+    for (const section of d.querySelectorAll("section.stacked-articles")) {
+      if (
+        !same(text(section.querySelector("h2")), "More articles by " + r.name)
+      )
+        continue;
+      for (const a of section.querySelectorAll(
+        '.main-article-card a[href*="/pulse/"]',
+      )) {
+        const href = attr(a, "href")?.split("?")[0];
+        if (href) r.related.push(href);
+      }
+    }
+  }
   r.metric = "Reactions";
 }
 function postDate(id) {
@@ -276,13 +324,27 @@ function archive(d, r) {
   }
   // Never fetch a supplied URL. Retain only a cursor for this exact profile.
   for (const a of d.querySelectorAll(".show-more a")) {
-    const next = attr(a, "href")?.match(/^\/(\w+)\?cursor=([\w%.-]{1,600})$/);
-    if (next && same(next[1], handle)) r.cursor = next[2];
+    const next = attr(a, "href")?.match(
+      /^\/(\w+)(?:\/(with_replies|media|highlights))?\?(?:(view=timeline|sort=popular)&)?cursor=([\w%.-]{1,1200})$/,
+    );
+    if (next && same(next[1], handle)) {
+      r.cursor = next[4];
+      r.cursorFeed =
+        next[2] || (next[3] === "sort=popular" ? "popular" : "posts");
+    }
   }
+  r.extraFeeds = [...d.querySelectorAll("a[href]")]
+    .map((a) => attr(a, "href"))
+    .filter(
+      (h) =>
+        same(h, "/" + handle + "?sort=popular") ||
+        same(h, "/" + handle + "/highlights"),
+    )
+    .map((h) => (h.endsWith("highlights") ? "highlights" : "popular"));
   r.via = "Teapawt via Jina Reader";
   r.archive = true;
 }
-async function publicTimeline(target, signal, suffix = "") {
+export async function publicTimeline(target, signal, suffix = "") {
   const data = await load(
     "https://r.jina.ai/https://www.xitter.cf/" +
       encodeURIComponent(target.id) +
@@ -291,38 +353,6 @@ async function publicTimeline(target, signal, suffix = "") {
     { html: true, timeout: suffix ? 20000 : 12000 },
   );
   return parsePublic(target, data);
-}
-export async function moreX(report, signal, replies = false) {
-  if (
-    !report.archive ||
-    report.platform !== "X" ||
-    (!replies && !/^[\w%.-]{1,600}$/.test(report.cursor || ""))
-  )
-    throw Error("No more public posts available.");
-  const page = await publicTimeline(
-    { platform: "X", id: report.handle },
-    signal,
-    replies ? "/with_replies" : "?cursor=" + report.cursor,
-  );
-  checkAbort(signal);
-  if (!page.archive || !page.posts.length)
-    throw Error("No additional public posts were returned. Try again later.");
-  const existing = new Set(report.posts.map((p) => p.id));
-  const added = page.posts.filter((p) => !existing.has(p.id));
-  if (!added.length)
-    throw Error("This page has no new posts for this account.");
-  const posts = [...report.posts, ...added].slice(0, 500);
-  return {
-    ...report,
-    posts,
-    retrieved: page.retrieved,
-    includesReplies: replies || report.includesReplies,
-    cursor: replies
-      ? report.cursor
-      : page.cursor === report.cursor
-        ? null
-        : page.cursor,
-  };
 }
 function twitter(d, r) {
   if (d.querySelector(".profile-card-username")) return archive(d, r);
@@ -400,9 +430,9 @@ export function parsePublic(target, html) {
       X: twitter,
       LinkedIn: linkedin,
     }[target.platform];
-    read(d, r);
+    read(d, r, target);
   }
-  r.posts = [...new Map(r.posts.map((p) => [p.id, p])).values()].slice(0, 100);
+  r.posts = [...new Map(r.posts.map((p) => [p.id, p])).values()];
   return r;
 }
 function asRecentReport(target, feed, issues) {
@@ -481,6 +511,27 @@ export async function publicReport(target, signal, progress = () => {}) {
           : timeline?.archive
             ? timeline
             : page.value || parsePublic(target, ""));
+  if (
+    target.platform === "LinkedIn" &&
+    page.status === "fulfilled" &&
+    !r.posts.length &&
+    !r.name
+  ) {
+    // Some public activity sections are available even when a profile has no preview.
+    const path = target.kind === "in" ? "recent-activity/posts/" : "posts/";
+    progress("Checking the public activity section…");
+    try {
+      const activity = await load("https://r.jina.ai/" + url + path, signal, {
+        html: true,
+        timeout: 12000,
+      });
+      const alternate = parsePublic({ ...target, page: url + path }, activity);
+      if (alternate.posts.length) r = alternate;
+    } catch (e) {
+      checkAbort(signal);
+      issues.push("Public activity lookup failed (" + failure(e) + ").");
+    }
+  }
   if (target.platform === "LinkedIn" && !r.posts.some((p) => p.views != null)) {
     issues.push(
       page.status === "rejected"

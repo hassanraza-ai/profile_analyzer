@@ -53,6 +53,7 @@ export function summarize(rows) {
       ? (100 * sum(complete.map((p) => p.likes + p.comments))) / denom
       : null,
     complete: complete.length,
+    commentCount: rows.filter((p) => p.comments != null).length,
     comments: mean(rows.map((p) => p.comments).filter((x) => x != null)),
   };
 }
@@ -165,5 +166,78 @@ export function monthComparison(yes, no) {
     months,
     count,
     lift: weight ? 100 * Math.expm1(weighted / weight) : null,
+  };
+}
+
+// Descriptive statistics for the observed posts only. Every measure has
+// its own denominator because the platform may hide individual counters.
+export function describe(values) {
+  const data = values.filter(Number.isFinite).sort((a, b) => a - b);
+  const n = data.length;
+  const avg = mean(data);
+  const total = n ? sum(data) : null;
+  const peakSize = Math.ceil(n / 10);
+  return {
+    n,
+    total,
+    mean: avg,
+    min: data[0] ?? null,
+    p10: quantile(data, 0.1),
+    q1: quantile(data, 0.25),
+    median: quantile(data, 0.5),
+    q3: quantile(data, 0.75),
+    p90: quantile(data, 0.9),
+    p95: quantile(data, 0.95),
+    max: data.at(-1) ?? null,
+    deviation: n ? Math.sqrt(sum(data.map((v) => (v - avg) ** 2)) / n) : null,
+    peakSize,
+    peakShare: total ? (100 * sum(data.slice(n - peakSize))) / total : null,
+  };
+}
+
+export function accountStats(rows, metric) {
+  const columns = [[metric, "views"]];
+  if (!["Reactions", "Likes"].includes(metric))
+    columns.push(["Likes", "likes"]);
+  columns.push(["Comments / replies", "comments"]);
+  const measures = columns.map(([name, key]) => ({
+    name,
+    ...describe(rows.map((p) => p[key])),
+  }));
+  const months = new Map(),
+    years = new Map(),
+    days = new Set();
+  const byDate = rows.filter((p) => p.date).sort((a, b) => dated(a) - dated(b));
+  for (const p of byDate) {
+    days.add(p.date.slice(0, 10));
+    for (const [groups, key] of [
+      [months, p.date.slice(0, 7)],
+      [years, p.date.slice(0, 4)],
+    ]) {
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(p);
+    }
+  }
+  const cohorts = (groups) =>
+    [...groups].reverse().map(([period, posts]) => ({
+      period,
+      posts: posts.length,
+      ...describe(posts.map((p) => p.views)),
+    }));
+  const start = byDate[0]?.date,
+    end = byDate.at(-1)?.date;
+  const span = days.size
+    ? 1 + (Date.parse(end.slice(0, 10)) - Date.parse(start.slice(0, 10))) / day
+    : 0;
+  return {
+    measures,
+    monthly: cohorts(months),
+    yearly: cohorts(years),
+    start,
+    end,
+    days: days.size,
+    dated: byDate.length,
+    span,
+    weekly: span ? (7 * byDate.length) / span : null,
   };
 }

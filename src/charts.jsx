@@ -180,7 +180,8 @@ export function Kpis({ rows, previous, metric }) {
               ) : key === "count" ? (
                 "In selection"
               ) : (
-                fmt(stats.n) + " measured posts"
+                fmt(key === "comments" ? stats.commentCount : stats.n) +
+                " measured posts"
               )}
             </div>
             <Spark data={parts.map((x) => x[key])} />

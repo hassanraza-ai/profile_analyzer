@@ -114,8 +114,8 @@ export function Start({
         <Signals />
         <h1>What makes a post perform?</h1>
         <p>
-          Analyze a public X (Twitter) or LinkedIn profile. See how words,
-          topics and timing relate to views or reactions.
+          Analyze a public X (Twitter) or LinkedIn profile. Explore wording,
+          timing and performance across every post we can retrieve.
         </p>
         <div className="lookup">
           {form}

@@ -11,3 +11,7 @@ Provide reproducible tests for statistical calculations, imports, URL parsing, A
 ## Public edition
 
 Make the primary action a keyless public profile lookup on GitHub Pages, for X and LinkedIn only. Accept both personal and company LinkedIn links. Return only verifiable public information. Identify limited samples, distinguish reactions from views and show a summary when a feed is unavailable. Use the existing Google Analytics and Microsoft Clarity settings and shared privacy controls. Exclude profile lookups and imported content from recording.
+
+## Account history
+
+Automatically follow every available public page for the selected profile. Include authored replies, verify article bylines, deduplicate by ID, and keep results usable as each page arrives. Respect rate limits. Allow pausing and resuming, report incomplete coverage, and show distribution statistics, publication cohorts, and concentration with exports.

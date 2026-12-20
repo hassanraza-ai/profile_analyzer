@@ -1618,3 +1618,66 @@ privacy-settings {
     padding-inline: 13px;
   }
 }
+.history {
+  padding: 16px 21px;
+  background: color-mix(in srgb, var(--tint) 55%, var(--surface));
+  border-color: color-mix(in srgb, var(--plot) 22%, var(--line));
+}
+.history h2 {
+  font-size: 15px;
+}
+.history h2 svg,
+.history summary {
+  color: var(--accent);
+}
+.history p {
+  margin-bottom: 0;
+  margin-top: 5px;
+}
+.history .historyNumbers {
+  color: var(--label);
+}
+.history .sectionHead,
+.accountIntro .sectionHead {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.history details {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.history summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.accountIntro .totals {
+  margin: 22px 0 18px;
+}
+.concentration {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.concentrationBar {
+  height: 9px;
+  background: var(--track);
+  border-radius: 6px;
+  overflow: hidden;
+  margin: 13px 0;
+}
+.concentrationBar i {
+  display: block;
+  background: var(--plot);
+  height: 100%;
+  border-radius: inherit;
+}
+@media (max-width: 600px) {
+  .history {
+    padding: 15px;
+  }
+  .history p {
+    font-size: 12px;
+  }
+  .history .btn {
+    padding: 6px 12px;
+  }
+}

@@ -70,6 +70,7 @@ export function profile(input) {
             "recent-activity",
             "recent-activity/all",
             "recent-activity/posts",
+            "recent-activity/articles",
           ]
         : ["", "about", "posts", "people", "jobs", "life"];
     if (

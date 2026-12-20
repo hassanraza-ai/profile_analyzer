@@ -15,6 +15,7 @@ import {
   FileSpreadsheet,
   Files,
   LayoutDashboard,
+  ChartColumn,
   Link2,
   Menu,
   Plus,
@@ -29,7 +30,9 @@ import { sources, profile } from "./profiles.js";
 import { range, day, dated, associations, summarize, tokens } from "./stats.js";
 import { download, parseCSV } from "./csv.js";
 import { Snapshot, Frequency, Distribution } from "./summary.jsx";
-import { publicSources, publicReport, moreX } from "./public.js";
+import { Account, HistoryBar } from "./account.jsx";
+import { startHistory, advanceHistory, toggleHistory } from "./history.js";
+import { publicSources, publicReport } from "./public.js";
 import { Start, Brand, Logo } from "./start.jsx";
 import { date, fmt, Kpis, Trend, Select } from "./charts.jsx";
 import {
@@ -48,6 +51,7 @@ function Avatar({ user }) {
 }
 const nav = [
   ["Overview", LayoutDashboard],
+  ["Account statistics", ChartColumn],
   ["Content", Files],
   ["Word analysis", TextSearch],
   ["Posting patterns", Clock3],
@@ -333,13 +337,18 @@ function App() {
     request = useRef();
   const { metric, posts, platform, source } = active;
 
-  const times = posts.filter((p) => p.date).map(dated);
+  const times = useMemo(() => posts.filter((p) => p.date).map(dated), [posts]);
   const end =
-      (Math.floor((times.length ? Math.max(...times) : Date.now()) / day) + 1) *
+      (Math.floor(
+        (times.length ? times.reduce((a, b) => Math.max(a, b)) : Date.now()) /
+          day,
+      ) +
+        1) *
       day,
     start = days
       ? end - days * day
-      : Math.floor(Math.min(...times, end - day) / day) * day;
+      : Math.floor(times.reduce((a, b) => Math.min(a, b), end - day) / day) *
+        day;
   const rows = useMemo(() => range(posts, days, end), [posts, days, end]);
   const previous = days ? range(posts, days, end - days * day) : [];
   const words = useMemo(() => associations(rows), [rows]);
@@ -390,7 +399,8 @@ function App() {
     input.current.focus();
     input.current.select();
   }
-  function done(p) {
+  function done(report) {
+    const p = startHistory(report);
     setProfiles((old) => [
       p,
       ...old.filter(
@@ -404,24 +414,37 @@ function App() {
     ]);
     switchTo(p);
   }
-  async function loadPosts(replies) {
-    cancel();
-    const controller = new AbortController();
-    request.current = controller;
-    setPending(true);
-    try {
-      const next = await moreX(active, controller.signal, replies);
-      if (!controller.signal.aborted) done(next);
-    } catch (e) {
-      if (!controller.signal.aborted)
-        setError(
-          "Couldn't load more posts. The existing sample is unchanged. " +
-            e.message,
-        );
-    } finally {
-      if (request.current === controller) setPending(false);
-    }
+  function replaceActive(next) {
+    setProfiles((list) => list.map((p) => (p === active ? next : p)));
+    setActive((previous) => (previous === active ? next : previous));
   }
+  // A scan belongs to the visible report. Leaving it stops in-flight work
+  // without dropping the last successful cursor. Returning resumes it.
+  useEffect(() => {
+    const scan = active.scan;
+    if (pending || !scan?.queue.length || scan.paused) return;
+    const controller = new AbortController();
+    const timer = setTimeout(
+      async () => {
+        try {
+          const next = await advanceHistory(active, controller.signal);
+          if (!controller.signal.aborted) replaceActive(next);
+        } catch (e) {
+          if (controller.signal.aborted) return;
+          replaceActive(toggleHistory(active));
+          setError(
+            "Collection paused. Existing posts are still available. " +
+              e.message,
+          );
+        }
+      },
+      Math.max(0, scan.nextAt - Date.now()),
+    );
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [active, pending]);
   async function analyze(e, address = link.trim(), retry = false) {
     e?.preventDefault();
     if (!address) {
@@ -487,7 +510,7 @@ function App() {
   }
   const info = () => show("method"),
     open = (p) => show("post", { p }),
-    openWord = (w, pairs) => show("word", { w, pairs });
+    openWord = (w, pairs) => show("word", { w, pairs, rows });
   const context = {
     rows,
     metric,
@@ -673,6 +696,15 @@ function App() {
                       onChange={setDays}
                     />
                   )}
+                  {posts.length > 0 && page === "Overview" && (
+                    <button
+                      className="btn"
+                      onClick={() => go("Account statistics")}
+                    >
+                      <ChartColumn size={16} />
+                      Statistics
+                    </button>
+                  )}
                   <button
                     className="btn"
                     disabled={!rows.length && source !== "Public"}
@@ -699,11 +731,17 @@ function App() {
                 className="sections"
                 key={profiles.indexOf(active) + "-" + days + "-" + page}
               >
+                {active.scan && (
+                  <HistoryBar
+                    report={active}
+                    toggle={() => replaceActive(toggleHistory(active))}
+                    pending={pending}
+                  />
+                )}
                 {source === "Public" &&
                   (page === "Overview" || !posts.length) && (
                     <Snapshot
                       retry={() => analyze(null, active.url, true)}
-                      loadPosts={loadPosts}
                       pending={pending}
                       report={active}
                       about={() => show("about")}
@@ -756,6 +794,7 @@ function App() {
                     <Content {...context} short />
                   </>
                 )}
+                {page === "Account statistics" && <Account {...context} />}
                 {page === "Content" && posts.length > 0 && (
                   <Content {...context} />
                 )}
@@ -796,7 +835,7 @@ function App() {
           {modal.type === "appearance" && <Appearance close={close} />}
           {modal.type === "method" && <Method />}
           {modal.type === "word" && (
-            <WordDetail {...modal} {...{ rows, metric, open }} />
+            <WordDetail {...modal} {...{ metric, open }} />
           )}
           {modal.type === "post" && (
             <PostDetail
@@ -908,9 +947,12 @@ function App() {
               </button>
               <h3>Explore your data</h3>
               <p>
-                Choose a date range, select a word to inspect both groups, or
-                select a post to explore its title. Export any selection as CSV.
-                Save your work before refreshing.
+                Leave the report open to collect older posts automatically. You
+                can pause, resume or export at any time. Account statistics
+                shows distributions and monthly or yearly totals. Choose a date
+                range, select a word to inspect both groups, or select a post to
+                explore its title. Export any selection as CSV. Save your work
+                before refreshing.
               </p>
               <button className="row" onClick={() => show("sources")}>
                 Supported platforms <ArrowRight />
@@ -927,13 +969,14 @@ function App() {
                 Paste a public profile URL. Your browser sends the canonical
                 profile address or handle to public data providers. Jina Reader
                 retrieves public pages, including Teapawt for X timelines.
-                Loading earlier posts also sends a page cursor. When the
-                timeline is unavailable, the browser requests recent posts
-                directly from Teapawt and sends their public post IDs and handle
-                to FxTwitter or VxTwitter for counts. FxTwitter also supplies X
-                account totals. Microlink can provide LinkedIn and X metadata.
-                These providers can receive your IP address and may cache
-                results.
+                Automatic collection follows public page links and sends page
+                cursors. It also checks public LinkedIn activity, author
+                articles and X media and replies. When the timeline is
+                unavailable, the browser requests recent posts directly from
+                Teapawt and sends their public post IDs and handle to FxTwitter
+                or VxTwitter for counts. FxTwitter also supplies X account
+                totals. Microlink can provide LinkedIn and X metadata. These
+                providers can receive your IP address and may cache results.
               </p>
               <p>
                 Profiles may expose only a subset of posts or a summary. No

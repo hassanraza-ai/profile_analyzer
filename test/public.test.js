@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { moreX, parsePublic, publicReport } from "../src/public.js";
+import { startHistory, toggleHistory, advanceHistory } from "../src/history.js";
+import { parsePublic, publicReport } from "../src/public.js";
 import { profile } from "../src/profiles.js";
 
 const doc = (title, body) =>
@@ -169,53 +170,187 @@ test("X timeline matches the profile, author and link and counts only the outer 
   assert.equal(r.posts[1].views, null);
   assert.equal(parsePublic(profile("x.com/another"), html).posts.length, 0);
 });
-test("X loads older posts and optional replies with no credentials or repeated posts", async (t) => {
+test("X automatically advances posts, replies and media without repeating or mixing records", async (t) => {
   const urls = [];
-  t.mock.method(globalThis, "fetch", async (url, options) => {
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.equal(opts.credentials, "omit");
     urls.push(url);
-    assert.equal(options.credentials, "omit");
-    assert.equal(options.headers.Authorization, undefined);
-    const cards = [card("1"), card("1") + card("2"), card("2") + card("3")];
-    return new Response(timeline(cards[urls.length - 1]));
+    if (url.endsWith("/with_replies"))
+      return new Response(
+        timeline(card("2") + card("3"), "/writer/with_replies?cursor=older"),
+      );
+    if (url.endsWith("/media"))
+      return new Response(
+        timeline(card("4", ""), "/writer/media?view=timeline&cursor=images"),
+      );
+    if (url.includes("view=timeline"))
+      return new Response(timeline(card("4", "50") + card("5"), ""));
+    if (url.endsWith("older")) return new Response(timeline(card("6"), ""));
+    return new Response(timeline(card("1") + card("2")));
   });
   const signal = new AbortController().signal;
-  const first = await publicReport(
-    profile("http://x.com/writer?s=secret"),
-    signal,
+  let r = startHistory(
+    parsePublic(profile("x.com/Writer"), timeline(card("1"))),
   );
-  const older = await moreX(first, signal);
-  const replies = await moreX(older, signal, true);
-  const base = "https://r.jina.ai/https://www.xitter.cf/writer";
-  assert.deepEqual(urls, [
-    base,
-    base + "?cursor=token%3D",
-    base + "/with_replies",
+  const paused = toggleHistory(r);
+  assert.equal(await advanceHistory(paused, signal), paused);
+  r = toggleHistory(paused);
+  for (let i = 0; r.scan.queue.length && i < 12; i++)
+    r = await advanceHistory(r, signal);
+  assert.equal(r.scan.queue.length, 0);
+  assert.equal(urls.length, 5);
+  assert.equal(r.includesReplies, true);
+  assert.equal(r.scan.duplicates, 3);
+  assert.equal(r.posts.find((p) => p.id === "4").views, 50);
+  assert.deepEqual(r.posts.map((p) => p.id).sort(), [
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
   ]);
-  assert.equal(first.posts.length, 1);
-  assert.equal(older.cursor, null);
-  assert.equal(replies.includesReplies, true);
-  assert.deepEqual(
-    replies.posts.map((p) => p.id),
-    ["1", "2", "3"],
-  );
 });
-test("X rejects unrelated cursors and empty pages without modifying the current report", async (t) => {
-  const signal = new AbortController().signal;
-  const target = profile("twitter.com/writer");
+test("X accepts only cursors scoped to the requested account", () => {
   for (const link of [
     "/other?cursor=a",
     "https://example.org",
     "/writer?cursor=x&extra=y",
+    "/writer/path?cursor=bad",
   ]) {
-    const r = parsePublic(target, timeline(card("1"), link));
+    const r = parsePublic(profile("x.com/writer"), timeline(card("1"), link));
     assert.equal(r.cursor, undefined);
-    await assert.rejects(moreX(r, signal), /No more/);
   }
-  const r = parsePublic(target, timeline(card("1")));
-  t.mock.method(globalThis, "fetch", async () => new Response(timeline("")));
-  await assert.rejects(moreX(r, signal), /No additional/);
-  assert.equal(r.posts.length, 1);
-  assert.equal(r.cursor, "token%3D");
+});
+test("no old post limits apply to public history, and a repeated cursor ends its feed", async (t) => {
+  const signal = new AbortController().signal;
+  let count = 0;
+  const page = () => Array.from({ length: 110 }, () => card(++count)).join("");
+  let r = startHistory(
+    parsePublic(
+      profile("x.com/writer"),
+      timeline(page(), "/writer?cursor=110"),
+    ),
+  );
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (!url.includes("cursor=")) return new Response(timeline("", ""));
+    const batch = page();
+    return new Response(
+      timeline(batch, "/writer?cursor=" + Math.min(count, 550)),
+    );
+  });
+  for (let i = 0; i < 10 && r.scan.queue.length; i++)
+    r = await advanceHistory(r, signal);
+  assert.equal(r.posts.length, 660);
+  assert.equal(r.scan.queue.length, 0);
+  assert.match(r.scan.notes.join(" "), /repeated/);
+});
+test("a rate limit retains the cursor and existing rows, then pauses on a second 429", async (t) => {
+  const signal = new AbortController().signal;
+  const r = startHistory(
+    parsePublic(profile("x.com/writer"), timeline(card("1"))),
+  );
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response("", { status: 429, headers: { "retry-after": "120" } }),
+  );
+  const before = Date.now();
+  const a = await advanceHistory(r, signal);
+  assert.ok(a.scan.nextAt >= before + 120000);
+  assert.equal(a.scan.queue[0].link, r.scan.queue[0].link);
+  const b = await advanceHistory(a, signal);
+  assert.equal(b.scan.paused, true);
+  assert.deepEqual(b.posts, r.posts);
+});
+test("LinkedIn follows same-profile public pages, ignores untrusted links and merges by ID", async (t) => {
+  const target = profile("linkedin.com/company/brand");
+  const owner = "https://www.linkedin.com/company/brand/";
+  const page = (id, href) =>
+    linked([
+      { "@type": "Organization", name: "Brand", url: owner },
+      {
+        "@type": "SocialMediaPosting",
+        url: "https://www.linkedin.com/posts/brand-activity-" + id + "-ab",
+        text: "Post " + id,
+        author: { url: owner },
+        interactionStatistic: {
+          interactionType: "LikeAction",
+          userInteractionCount: 40,
+        },
+      },
+    ]).replace(
+      "</body>",
+      '<a rel="next" href="' +
+        href +
+        '"></a><a rel="next" href="https://example.com/?page=3"></a><a rel="next" href="/company/other/posts/?page=4"></a></body>',
+    );
+  let r = startHistory(
+    parsePublic(target, page(1, "/company/brand/posts/?page=2&secret=no")),
+  );
+  const seen = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    seen.push(url);
+    return new Response(
+      page(url.includes("?page=2") ? 2 : 1, "/company/brand/posts/?page=2"),
+    );
+  });
+  for (let i = 0; i < 6 && r.scan.queue.length; i++)
+    r = await advanceHistory(r, new AbortController().signal);
+  assert.equal(seen.length, 2);
+  assert.ok(
+    seen.every(
+      (url) =>
+        url.startsWith("https://r.jina.ai/" + owner) && !url.includes("secret"),
+    ),
+  );
+  assert.equal(r.posts.length, 2);
+  assert.equal(r.scan.duplicates, 1);
+});
+test("a referenced LinkedIn article must verify the same byline before being counted", async (t) => {
+  const target = profile(fakeUrl),
+    url = "https://www.linkedin.com/pulse/first-post";
+  const article = (link, author = fakeUrl) => ({
+    "@type": "Article",
+    url: link,
+    headline: "A headline",
+    author: { url: author, name: "Writer" },
+    interactionStatistic: {
+      interactionType: "LikeAction",
+      userInteractionCount: 7,
+    },
+  });
+  const seed = linked([
+    { "@type": "Person", url: fakeUrl, name: "Writer" },
+    article(url),
+  ]);
+  let r = startHistory(parsePublic(target, seed));
+  const next = (link) =>
+    '<div class="main-article-card"><a href="' + link + '"></a></div>';
+  const more =
+    '<section class="stacked-articles"><h2>More articles by Writer</h2>' +
+    next(url + "-extra") +
+    next(url + "-wrong") +
+    next("https://example.org/pulse/external") +
+    "</section>";
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async (path) => {
+    urls.push(path);
+    const link = path.slice("https://r.jina.ai/".length);
+    if (!link.includes("/pulse/")) return new Response("<html></html>");
+    return new Response(
+      linked([
+        article(link, link.endsWith("wrong") ? fakeUrl + "2" : fakeUrl),
+      ]).replace("</body>", more + "</body>"),
+    );
+  });
+  for (let i = 0; i < 10 && r.scan.queue.length; i++)
+    r = await advanceHistory(r, new AbortController().signal);
+  assert.equal(r.posts.length, 2);
+  assert.equal(r.posts[1].url, url + "-extra");
+  assert.equal(r.scan.queue.length, 0);
+  assert.ok(urls.every((h) => !h.includes("example.org")));
 });
 
 test("LinkedIn counts only the outer activity and ignores quoted or reposted cards", () => {
@@ -291,4 +426,47 @@ test("LinkedIn mismatched public profile contributes no activity", () => {
   const r = parsePublic(profile(fakeUrl), html);
   assert.equal(r.name, null);
   assert.equal(r.posts.length, 0);
+});
+test("a recovered full X feed replaces a likes-only outcome without mixing units", async (t) => {
+  const old = {
+    ...parsePublic(profile("x.com/writer"), ""),
+    metric: "Likes",
+    recent: true,
+    posts: [{ id: "14", views: 13, likes: 13, title: "Earlier" }],
+  };
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(timeline(card("24"), "/writer?cursor=next")),
+  );
+  const r = await advanceHistory(
+    startHistory(old),
+    new AbortController().signal,
+  );
+  assert.equal(r.metric, "Views");
+  assert.equal(r.posts[0].views, null);
+  assert.equal(r.posts[0].likes, 13);
+  assert.equal(r.posts[1].views, 1234);
+  assert.ok(r.scan.queue.some((job) => job.link === "next"));
+});
+test("empty but changing X cursors are deferred without losing the next page", async (t) => {
+  let r = startHistory(
+    parsePublic(profile("x.com/writer"), timeline(card("1"))),
+  );
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (!url.includes("cursor=")) return new Response(timeline("", ""));
+    calls++;
+    return new Response(
+      calls === 4
+        ? timeline(card("19"), "")
+        : timeline("", "/writer?cursor=page" + calls),
+    );
+  });
+  for (let i = 0; i < 10 && r.scan.queue.length; i++)
+    r = await advanceHistory(r, new AbortController().signal);
+  assert.equal(calls, 3);
+  assert.equal(r.scan.deferred.length, 1);
+  r = await advanceHistory(toggleHistory(r), new AbortController().signal);
+  assert.equal(r.posts.length, 2);
 });

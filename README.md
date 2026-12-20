@@ -17,7 +17,14 @@ The static app normalizes recognized links, removes tracking parameters and quer
 | X / Twitter | Public post text, views, likes and replies. Visible posts may be pinned or selected for popularity. Publication times can be derived from X snowflake IDs. |
 | LinkedIn | Personal articles and posts or organization updates attributed to the requested account. Reactions are the outcome. There are no public impression estimates. |
 
-On supported X reports, **Load older posts** extends the sample. **Include recent replies** adds a page from the account’s replies feed. Both controls filter to the requested author and remove duplicate post IDs. Quoted text and reposts are excluded. Blank counts are treated as missing.
+## Automatic history collection
+
+The report appears as soon as it has results. Leave it open to continue collecting. The app fetches one page at a time, starting requests about 3.3 seconds apart or more. The statistics update as the report grows. There is no fixed number of posts to collect. Select **Pause** or **Resume** at any time. Switching to another report suspends the current one. Returning to it in the same tab resumes collection unless you paused it. Refreshing clears the reports and cursors.
+
+- X follows the public posts, posts and replies, and media timelines. Where the profile lists highlights or a popular-post feed, the app checks those too. Only matching authors are eligible. Quoted text, reposts and other people’s contributions to a thread are excluded. Each post ID counts once, and a subsequent observation may fill missing fields.
+- LinkedIn checks personal activity, posts, articles or company updates. It follows public next-page links scoped to the account. The collector also uses the oldest listed article to find related articles by the same author. It checks each new byline before adding an article. A sign-in page or unavailable activity cannot supply additional posts.
+- **Collection details** explains repeated pages and unavailable sources. Rate limits and temporary failures trigger a wait and retry. A second rate limit pauses collection. After three consecutive empty X pages with new cursors, the app continues the remaining feeds and offers **Check further**. No previous results are discarded.
+- The lifetime counter shown by X can include content outside the public feeds. **All time** means every retrieved post, including those without dates. It does not guarantee complete platform history. Exports reflect the data available at download time.
 
 If the public X timeline fails, the app asks Teapawt directly for up to eight recent posts. It checks matching post IDs and authors against FxTwitter for view counts. When only likes are available, the entire comparison uses likes. Missing counts stay empty. The report explains limited coverage under **Why is this report limited?** and provides a **Retry timeline** button. If all post sources are unavailable, metadata alone cannot support performance analysis.
 
@@ -80,6 +87,10 @@ a2,"Three cameras, one test",2026-01-11T09:00:00Z,950,34,3
 - The importer accepts up to 8 MB, 5,000 posts and 150,000 tokens. Duplicate explicit IDs, malformed counts or bad columns block the import. An aggregate Total row with no title is skipped.
 - Downloaded files escape spreadsheet formula prefixes. They contain the selected data and should be handled as private records.
 
+## Account statistics
+
+Open **Statistics** or **Account statistics** for the current date range. Each metric has its own count of observations, total, mean, standard deviation, minimum, maximum, median and percentiles. Standard deviation uses the measured set as its population. The top-decile share divides the sum of the largest ⌈n/10⌉ outcomes by the total. Zero totals have no defined share. Publication frequency uses dated posts per seven days of the inclusive calendar span, including gaps. Monthly and yearly tables group posts in UTC. Undated posts are counted separately. **Download statistics** includes distributions for the selection and the chosen publication periods.
+
 ## Reading the statistics
 
 - Counts are current snapshots grouped by **publication time**. The time series does not reconstruct daily traffic. Empty bins are rendered at zero and identified on hover. Each rolling range ends on the newest post. Relative changes compare the preceding window of the same duration. Profile age, incomplete API pages and time since publication can bias trends.
@@ -94,6 +105,6 @@ a2,"Three cameras, one test",2026-01-11T09:00:00Z,950,34,3
 
 `npm test` checks both platforms with deterministic fixtures, including author matching, nested cards, duplicates, missing counts, network failures, CSV handling, URL validation and statistical calculations. The Welch reference values were checked against SciPy.
 
-Run `npm run test:live` to contact public sources for NASA on X and Satya Nadella, OpenAI and Microsoft on LinkedIn. To choose other examples, run `npm run test:live -- https://x.com/NASA https://www.linkedin.com/company/openai/`. This optional check requires network access. It fails on metadata-only results, missing primary metrics, duplicate IDs, or fewer than two measured posts. Provider availability and samples vary.
+Run `npm run test:live -- --history https://www.linkedin.com/in/satyanadella/` to exercise automatic collection for one account. Large public timelines may take several minutes. Run `npm run test:live` to contact public sources for NASA on X and Satya Nadella, OpenAI and Microsoft on LinkedIn. To choose other examples, run `npm run test:live -- https://x.com/NASA https://www.linkedin.com/company/openai/`. This optional check requires network access. It fails on metadata-only results, missing primary metrics, duplicate IDs, or fewer than two measured posts. Provider availability and samples vary.
 
 The live browser checks cover profile submissions, switching accounts, opening reports, browsing terms, dates, post details and exporting counts. The optional credentialed server adapters use simulated responses in tests.

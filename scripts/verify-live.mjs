@@ -1,5 +1,6 @@
 // Opt-in network smoke test. No accounts are saved and no API keys are read.
 import { strict as assert } from "node:assert";
+import { startHistory, advanceHistory } from "../src/history.js";
 import { profile } from "../src/profiles.js";
 import { publicReport } from "../src/public.js";
 
@@ -9,11 +10,36 @@ const examples = [
   "https://www.linkedin.com/company/openai/",
   "https://www.linkedin.com/company/microsoft/",
 ];
-const links = process.argv.length > 2 ? process.argv.slice(2) : examples;
+const full = process.argv.includes("--history");
+const custom = process.argv.slice(2).filter((v) => v !== "--history");
+const links = custom.length ? custom : examples;
 for (const link of links) {
   try {
     const target = profile(link);
-    const r = await publicReport(target, AbortSignal.timeout(65000));
+    let r = await publicReport(target, AbortSignal.timeout(65000));
+    if (full) {
+      r = startHistory(r);
+      while (r.scan?.queue.length && !r.scan.paused) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.max(0, r.scan.nextAt - Date.now())),
+        );
+        r = await advanceHistory(r, AbortSignal.timeout(40000));
+        console.log(
+          r.platform,
+          r.name,
+          r.posts.length,
+          "posts",
+          r.scan.pages,
+          "pages",
+          r.scan.waiting || "",
+        );
+      }
+      if (r.scan?.failed.length || r.scan?.paused || r.scan?.deferred?.length)
+        console.log(
+          "Partial scan",
+          r.scan.error || r.scan.waiting || r.scan.notes.join(" "),
+        );
+    }
     assert.equal(r.source, "Public");
     assert.equal(r.platform, target.platform);
     assert.equal(r.handle.toLowerCase(), target.id.toLowerCase());

@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   associations,
+  accountStats,
+  describe,
   adjust,
   summarize,
   monthComparison,
@@ -133,4 +135,36 @@ test("LinkedIn reaction imports stay distinct from likes and views", () => {
   assert.equal(r.metric, "Reactions");
   assert.equal(r.posts[1].views, 0);
   assert.equal(r.posts[0].comments, 0);
+});
+test("distribution handles unknowns, zero, tail concentration and interpolation", () => {
+  const x = describe([null, 0, 10, 20, 30, 40]);
+  assert.equal(x.n, 5);
+  assert.equal(x.total, 100);
+  assert.equal(x.median, 20);
+  assert.equal(x.p90, 36);
+  assert.equal(x.peakShare, 40);
+  assert.equal(x.deviation, Math.sqrt(200));
+  assert.equal(describe([null]).total, null);
+  assert.equal(describe([0]).peakShare, null);
+});
+test("calendar statistics count missing dates separately and weight each metric on available observations", () => {
+  const a = accountStats(
+    [
+      { date: "2025-12-31T01:00:00Z", views: 0, likes: 0 },
+      { date: "2026-01-06T02:00:00Z", views: null, comments: 4 },
+      { date: null, views: 40, comments: 0 },
+    ],
+    "Views",
+  );
+  assert.equal(a.yearly.length, 2);
+  assert.equal(a.monthly[0].n, 0);
+  assert.equal(a.monthly[1].total, 0);
+  assert.equal(a.monthly[0].period, "2026-01");
+  assert.equal(a.weekly, 2);
+  assert.equal(a.days, 2);
+  assert.deepEqual(
+    a.measures.map((m) => m.n),
+    [2, 1, 2],
+  );
+  assert.equal(a.measures[0].total, 40);
 });

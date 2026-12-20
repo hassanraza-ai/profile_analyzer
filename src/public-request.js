@@ -33,6 +33,7 @@ export async function load(
     if (!res.ok)
       throw Object.assign(Error("Public source returned " + res.status), {
         status: res.status,
+        retryAfter: res.headers.get("retry-after"),
       });
     if (+res.headers.get("content-length") > 9000000)
       throw Error("Response too large");
